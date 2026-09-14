@@ -199,6 +199,47 @@ Roughly in order of value for effort:
 6. **Segregate the network.** These are appliances with no authentication by default;
    a VLAN or guest network is the honest control.
 
+## 8. Proving it empirically
+
+The sections above are what the source says. Confirming it on the wire is a separate
+exercise, and worth doing: a code audit cannot see a compromised dependency, a library
+doing its own DNS, or a build that is not the one you read.
+
+**Watch what it actually sends.** Put the device on its own SSID/VLAN and capture at the
+gateway, or mirror its switch port:
+
+    tcpdump -i <iface> -n host <device-ip> and not net 192.168.0.0/16
+
+The `not net` clause removes LAN chatter so anything left is WAN-bound. Expect, over a
+long idle capture: DHCP, ARP, mDNS, and NTP to the pool. Nothing else, unless MQTT is
+configured to an off-LAN broker. Leave it running overnight — a report that only fires
+on a version change will not show up in five minutes.
+
+The stronger version is to make it prove it under duress: block egress for that device
+at the router and see whether anything breaks. Only the clock should drift.
+
+**Watch what reaches it.** The device cannot receive unsolicited WAN traffic unless
+something forwards it: a port forward, UPnP, or a cloud relay. WLED does not do UPnP or
+NAT-PMP and has no outbound tunnel, so the exposure is whatever your router was told to
+do. Verify from outside rather than assuming — from a phone on mobile data, or any host
+off your network:
+
+    nmap -Pn -p 80,3232,5568,6454,4048,21324,19446 <your-public-ip>
+
+All should be filtered. Repeat after any router firmware update; UPnP defaults have a
+habit of coming back.
+
+**Confirm the binary matches the source.** Everything here describes this tree. If the
+running firmware came from a release rather than your own build, the audit applies to
+what you read, not necessarily to what is flashed. `/json/info` reports version and
+release name, and a locally built binary you flashed yourself is the only way to close
+that gap completely.
+
+**Where the browser fits.** Remember that the usage report in section 1 leaves from
+*your machine*, not the device, so a capture filtered on the device IP will never show
+it. To see that one, capture on the host you browse from, or watch the Network tab with
+the WLED UI open after a firmware upgrade.
+
 ## Out of scope for this pass
 
 Usermods (only the default `audioreactive` was considered), the bundled dependencies
