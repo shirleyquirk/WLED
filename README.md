@@ -21,8 +21,8 @@ and a thermostat that stops the fire eating the screen.
 
 Pick "Christmas tree", press "Find it", then "Broadcast". Web pages can't send
 UDP, so `serve.nim` passes each frame on. With `--lan`, anyone on your network
-can control the lights. To match your own tree, change `Lights`,
-`StringLength`, `TreeWidth` and `TreeHeight` in `web.nim`.
+can control the lights. To match your own tree, use the sliders and "Line up the lights", and change `Lights`,
+`StringLength` and `TreeHeight` in `web.nim`.
 
 Built with Nim 1.6.14. `build.nims` also needs Node, to check that the native
 and JavaScript builds dream identical frames.

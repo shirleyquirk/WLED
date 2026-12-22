@@ -26,4 +26,4 @@ proc check(name: string; shape: Shape; across: int; how: Dither) =
   echo name, " ", how, " ", hash
 
 for how in Dither: check("panel", panel(48, 30), 48, how)
-for how in Dither: check("tree", initTree(900, 15, 1.2, 1.0).shape, 30, how)
+for how in Dither: check("tree", initTree(900, 15, 11.5, 1.6, 0).shape, 30, how)

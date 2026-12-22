@@ -59,7 +59,15 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <p class="soft">Each palette is a curve that climbs from dark to light while its hue turns. Chance picks the curve. Geometry picks the shades: the few whose dithered mixes stay closest to it. The four strips use the same hue, turn and strength, so you can compare them. Temper colours ignore hue and turn: they come from the thickness of oxide on steel.</p>
 <h2>Shape</h2>
 <div class="row"><button id="flat" aria-pressed="true">Flat panel</button><button id="wound" aria-pressed="false">Christmas tree</button></div>
-<p class="soft">The tree is 900 lights on 15 m of string, wound about eight times round a cone 1.2 m wide and 1 m high. Fainter dots are on the far side.</p>
+<div id="fit" hidden>
+<div class="two">
+<div><label class="lab" for="turns"><span>Turns</span><span id="turnsV"></span></label><input type="range" id="turns" min="60" max="160" value="115"></div>
+<div><label class="lab" for="taper"><span>Slim and tight at the top</span><span id="taperV"></span></label><input type="range" id="taper" min="10" max="30" value="16"></div>
+<div><label class="lab" for="twist"><span>Turn to face front</span><span id="twistV"></span></label><input type="range" id="twist" min="0" max="359" value="0"></div>
+</div>
+<div class="row"><button id="line" aria-pressed="false">Line up the lights</button></div>
+<p class="soft">900 lights on 15 m of string, 1 m high. With these settings the string reaches <span id="width"></span> across at the bottom. To match a real tree, broadcast to it and press Line up the lights: white should run straight down the front, and red down the back. If the white line leans or winds round, change the turns. If it bends, change the tightness.</p>
+</div>
 <h2>Broadcast to WLED</h2>
 <div id="bridge" hidden>
 <label class="lab" for="to">Address</label>

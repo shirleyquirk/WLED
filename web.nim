@@ -93,10 +93,9 @@ const
       for v in c.mitems: v = 255 * i / 6
     grey
 
-  # The tree: change these to match your own string.
+  # The tree: change these to match your own string. Sliders do the rest.
   Lights = 900
   StringLength = 15.0             # metres
-  TreeWidth = 1.2
   TreeHeight = 1.0
   (ViewW, ViewH) = (640, 400)     # how big it's drawn
 
@@ -134,6 +133,8 @@ var
   picture: Picture              # the video, always a rectangle
   light, level: Light           # its brightness at each light, and the dream's
   debt: Debt
+  lining = false                # showing where the front is, instead of the dream
+  held: seq[Colour]             # what the lights last showed
   sending, busy = false         # broadcasting, and a frame still on its way
   last, live, view, next, shown: Frame
   glow: seq[Colour]
@@ -206,6 +207,12 @@ proc shadesOf(s: int): Ramp =
       let i = min(5, int(t * 6))
       for j in 0 .. 2: result[v][j] = ramp[i][j] + (ramp[i + 1][j] - ramp[i][j]) * (t * 6 - i.float)
 
+proc guide(): seq[Colour] =
+  ## White down the front, dim red down the back: straight if the tree is right.
+  for i in 0 ..< Lights:
+    let facing = cos(fir.place(i).angle)
+    result.add(if facing > 0.96: [255.0, 255, 255] elif facing < -0.96: [150.0, 0, 0] else: [0.0, 0, 0])
+
 proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
   if not wound:
     for i, colour in lit:
@@ -239,6 +246,7 @@ proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardab
     if ease > 0:
       for j in 0 .. 2: glow[i][j] += ease * (lit[i][j] - glow[i][j])
       lit[i] = glow[i]
+  if lining and wound and ease > 0: lit = guide()
   c.plot(img, lit)
   lit
 
@@ -304,7 +312,8 @@ proc tick() =
     let mix = if cableOut: 0.0 else: pow(1 - dreaming() / 100, 2.5)
     box.dream(view, next, last, mix, dice)
   swap(view, next)
-  broadcast paint(outC, outI, view, if running: 0.55 else: 1.0)
+  held = paint(outC, outI, view, if running: 0.55 else: 1.0)
+  broadcast held
   if not cableOut: paint(srcC, srcI, last)
   tell()
 
@@ -363,10 +372,27 @@ proc start() =                                      # forget everything, watch a
 proc redraw() =
   swatches()
   if not running:
-    paint(outC, outI, view, 1)
+    held = paint(outC, outI, view, 1)
     tell()
 
 proc dots() = panelE.toggle("bare", wound or outE.clientWidth / outE.width < 4)
+
+proc measure() =
+  ## Read the sliders and work out where every light is.
+  fir = initTree(Lights, StringLength, ($$"turns").value.num / 10,
+                 ($$"taper").value.num / 10, ($$"twist").value.num / 360)
+  spots = @[]
+  let scale = 330 / TreeHeight
+  for i in 0 ..< Lights:
+    let
+      (angle, down, radius) = fir.place(i)
+      r = radius * scale
+    spots.add Spot(x: ViewW / 2 + r * sin(angle), front: cos(angle) >= 0,
+                   y: 30 + down * TreeHeight * scale + 0.12 * r * cos(angle))
+  ($$"turnsV").textContent = cstring($(($$"turns").value.num / 10))
+  ($$"taperV").textContent = cstring($(($$"taper").value.num / 10))
+  ($$"twistV").textContent = cstring($(($$"twist").value) & "°")
+  ($$"width").textContent = cstring($int(100 * fir.width + 0.5) & " cm")
 
 proc layout() =                                     # after a change of size or shape
   let
@@ -374,16 +400,8 @@ proc layout() =                                     # after a change of size or 
     h = w * 5 div 8
   picture = initPicture(w, h)
   if wound:
-    fir = initTree(Lights, StringLength, TreeWidth, TreeHeight)
+    measure()
     shape = fir.shape
-    spots = @[]
-    let scale = 330 / TreeHeight
-    for i in 0 ..< Lights:
-      let
-        (angle, down) = fir.place(i)
-        r = down * TreeWidth / 2 * scale
-      spots.add Spot(x: ViewW / 2 + r * sin(angle), front: cos(angle) >= 0,
-                     y: 30 + down * TreeHeight * scale + 0.12 * r * cos(angle))
   else: shape = panel(w, h)
   light = newSeq[float](shape.len)
   level = light
@@ -512,10 +530,18 @@ for tied in [false, true]:
       wound = tied
       ($$"wound").pressed(wound)
       ($$"flat").pressed(not wound)
+      ($$"fit").hidden = not wound
       layout()
       label()
       start()
       redraw())
+for id in [cstring"turns", "taper", "twist"]:
+  ($$id).on("input", proc(e: Ev) = (measure(); redraw()))
+  ($$id).on("change", proc(e: Ev) = (layout(); start(); redraw()))
+($$"line").on("click", proc(e: Ev) =
+  lining = not lining
+  ($$"line").pressed(lining)
+  redraw())
 if served():                                        # only the bridge can reach the lights
   ($$"bridge").hidden = false
   ($$"nobridge").hidden = true
@@ -540,4 +566,5 @@ run(running)
 tick()
 proc frame() =
   if running and not hidden(): tick()
+  else: broadcast held                              # or WLED would give up on us
 discard every(frame, 40)
