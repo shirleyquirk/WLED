@@ -15,14 +15,24 @@ and a thermostat that stops the fire eating the screen.
 
 ### On real lights, with WLED
 
-    nim build.nims
+No computer needed: put the page on the controller.
+
+1. `nim build.nims`, and rename `index.html` to `dreambox.htm`.
+2. Open `http://<your WLED>/edit` and upload it.
+3. Open `http://<your WLED>/dreambox.htm` and press "Broadcast".
+
+It streams at full speed on WLED 16 or later, and slowly on 0.14 and 0.15.
+The page does the dreaming, so keep it open and in front.
+
+Or serve it from a computer, which finds WLED by itself and uses UDP:
+
     nim c -d:release -r serve.nim           # then open http://localhost:8080
     nim c -d:release -r serve.nim --lan     # let phones on your network open it too
 
-Pick "Christmas tree", press "Find it", then "Broadcast". Web pages can't send
-UDP, so `serve.nim` passes each frame on. With `--lan`, anyone on your network
-can control the lights. To match your own tree, use the sliders and "Line up the lights", and change `Lights`,
-`StringLength` and `TreeHeight` in `web.nim`.
+With `--lan`, anyone on your network can control the lights.
+
+To match your own tree, use the sliders and "Line up the lights", and change
+`Lights`, `StringLength` and `TreeHeight` in `web.nim`.
 
 Built with Nim 1.6.14. `build.nims` also needs Node, to check that the native
 and JavaScript builds dream identical frames.
@@ -38,6 +48,7 @@ and JavaScript builds dream identical frames.
 | `temper.nim` | Temper colours, from the interference of light in oxide on steel |
 | `scenes.nim` | A synthetic fire and sea to watch |
 | `terminal.nim`, `web.nim`, `page.html` | The two front ends |
+| `packets.nim` | The three ways WLED takes pixels |
 | `wled.nim`, `serve.nim` | Finding WLED controllers, and the bridge from the page to them |
 | `same.nim` | Prints 16 checksums. A port that prints the same 16 is right. |
 

@@ -4,7 +4,7 @@
 ##   nim build.nims && nim c -d:release -r serve.nim          # this computer only
 ##   nim build.nims && nim c -d:release -r serve.nim --lan    # phones too
 import std/[asyncdispatch, asynchttpserver, json, net, os, strutils, tables, uri]
-import wled
+import packets, wled
 
 let udp = newSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
 var known: Table[string, string]                   # names already looked up
@@ -31,7 +31,7 @@ proc answer(req: Request) {.async, gcsafe.} =
         for key, value in decodeQuery(req.url.query):
           if key == "to": host = value.strip
         if host notin known: known[host] = resolve(host)
-        udp.sendLights(known[host], req.body)
+        udp.sendLights(known[host], cast[Bytes](req.body))
         await req.respond(Http204, "")
       else: await req.respond(Http404, "Nothing here")
     except CatchableError as e:

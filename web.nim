@@ -1,6 +1,6 @@
 ## The browser front end: buttons, video in, pixels out. The box itself is in dreambox.nim.
 import std/[math, sugar]
-import dreambox, dither, scenes, palette, tree
+import dreambox, dither, scenes, palette, tree, packets
 
 # --- the few bits of the browser it needs ---
 
@@ -9,9 +9,11 @@ type
     opacity: cstring
   Rect {.importc.} = ref object
     left, top, width, height: float
-  Bytes {.importc.} = ref object
+  Raw {.importc.} = ref object
+  Socket {.importc.} = ref object
+    readyState, bufferedAmount: int
   Image {.importc.} = ref object
-    data: Bytes
+    data: Raw
   Canvas {.importc.} = ref object
     imageSmoothingEnabled: bool
   File {.importc.} = ref object
@@ -31,6 +33,7 @@ proc `$$`(id: cstring): El {.importjs: "document.getElementById(#)".}
 proc all(e: El, css: cstring): seq[El] {.importjs: "Array.from(#.querySelectorAll(#))".}
 proc on(e: El, name: cstring, f: proc(e: Ev)) {.importjs: "#.addEventListener(#, #)".}
 proc onResize(f: proc()) {.importjs: "addEventListener('resize', #)".}
+proc click(e: El) {.importjs: "#.click()".}
 proc pressed(e: El, yes: bool) {.importjs: "#.setAttribute('aria-pressed', #)".}
 proc toggle(e: El, class: cstring, yes: bool) {.importjs: "#.classList.toggle(#, #)".}
 proc setVar(e: El, name: cstring, v: int) {.importjs: "#.style.setProperty(#, #)".}
@@ -40,8 +43,8 @@ proc image(c: Canvas, w, h: int): Image {.importjs: "#.createImageData(@)".}
 proc put(c: Canvas, i: Image) {.importjs: "#.putImageData(#, 0, 0)".}
 proc get(c: Canvas, w, h: int): Image {.importjs: "#.getImageData(0, 0, #, #)".}
 proc draw(c: Canvas, v: El, sx, sy, sw, sh: float, w, h: int) {.importjs: "#.drawImage(#, #, #, #, #, 0, 0, #, #)".}
-proc `[]`(b: Bytes, i: int): int {.importjs: "#[#]".}
-proc `[]=`(b: Bytes, i: int, v: float) {.importjs: "#[#] = #".}
+proc `[]`(b: Raw, i: int): int {.importjs: "#[#]".}
+proc `[]=`(b: Raw, i: int, v: float) {.importjs: "#[#] = #".}
 proc first(f: Files): File {.importjs: "(#[0] || null)".}
 proc url(f: File): cstring {.importjs: "URL.createObjectURL(#)".}
 proc revoke(u: cstring) {.importjs: "URL.revokeObjectURL(#)".}
@@ -53,11 +56,19 @@ proc enable(e: El, yes: bool) {.importjs: "#.disabled = !(#)".}
 proc ink(c: Canvas, r, g, b: int) {.importjs: "#.fillStyle = 'rgb(' + [#, #, #].join(' ') + ')'".}
 proc slab(c: Canvas, x, y, w, h: int) {.importjs: "#.fillRect(@)".}
 proc dot(c: Canvas, x, y, r: float) {.importjs: "((c, x, y, r) => {c.beginPath(); c.arc(x, y, r, 0, 7); c.fill()})(#, #, #, #)".}
-proc newBytes(n: int): Bytes {.importjs: "new Uint8Array(#)".}
+proc newBytes(n: int): Raw {.importjs: "new Uint8Array(#)".}
 proc served(): bool {.importjs: "(location.protocol === 'http:')".}
-proc post(to: cstring, b: Bytes, done: proc(trouble: cstring)) {.importjs: """
+proc raw(b: Bytes): Raw {.importjs: "Uint8Array.from(#)".}
+proc post(to: cstring, b: Raw, done: proc(trouble: cstring)) {.importjs: """
   ((to, b, done) => fetch('/lights?to=' + encodeURIComponent(to), {method: 'POST', body: b})
     .then(async r => done(r.ok ? '' : await r.text()), () => done('The bridge has stopped.')))(#, #, #)""".}
+proc probe(done: proc(version: float, arch: cstring)) {.importjs: """
+  (done => fetch('/json/info').then(r => r.json())
+    .then(i => done(parseFloat(i.ver) || 0, i.arch || ''), () => done(-1, '')))(#)""".}
+proc open(heard: proc()): Socket {.importjs: """
+  (heard => {const s = new WebSocket('ws://' + location.host + '/ws'); s.onmessage = heard; return s})(#)""".}
+proc send(s: Socket, b: Raw) {.importjs: "#.send(#)".}
+proc send(s: Socket, b: cstring) {.importjs: "#.send(#)".}
 proc search(done: proc(names, addresses: seq[cstring])) {.importjs: """
   (done => fetch('/wleds').then(r => r.json())
     .then(l => done(l.map(w => w.name), l.map(w => w.address)), () => done([], [])))(#)""".}
@@ -99,6 +110,12 @@ const
   TreeHeight = 1.0
   (ViewW, ViewH) = (640, 400)     # how big it's drawn
 
+type Route = enum
+  Nowhere                         # an https page: no way to reach the lights
+  Bridge                          # through serve.nim, which speaks UDP
+  Pixels                          # living on WLED 16 or later
+  Text                            # living on an older WLED
+
 type Spot = object                # a light as seen from the front
   x, y: float
   front: bool
@@ -135,6 +152,11 @@ var
   debt: Debt
   lining = false                # showing where the front is, instead of the dream
   held: seq[Colour]             # what the lights last showed
+  route = Nowhere
+  small = false                 # an ESP8266: smaller packets
+  link: Socket
+  owed: int                     # messages WLED hasn't answered yet
+  sentAt = 0.0
   sending, busy = false         # broadcasting, and a frame still on its way
   last, live, view, next, shown: Frame
   glow: seq[Colour]
@@ -250,24 +272,54 @@ proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardab
   c.plot(img, lit)
   lit
 
-proc broadcast(lit: seq[Colour]) =
-  if not sending or busy: return                    # late frames are dropped, not queued
+proc bytes(lit: seq[Colour]): Bytes =
   let
     linear = ($$"linear").checked
     fromBase = wound and ($$"base").checked
-    b = newBytes(lit.len * 3)
+  result = newSeq[uint8](lit.len * 3)
   for i in 0 ..< lit.len:
     let colour = lit[if fromBase: lit.len - 1 - i else: i]
     for j in 0 .. 2:
       let v = colour[j] / 255
-      b[i * 3 + j] = 255 * (if linear: pow(v, 2.2) else: v) + 0.5
+      result[i * 3 + j] = uint8(int(255 * (if linear: pow(v, 2.2) else: v) + 0.5))
+
+proc air(text: string) = ($$"air").textContent = cstring(text)
+
+proc toBridge(lit: seq[Colour]) =
+  if busy: return                                   # late frames are dropped, not queued
   busy = true
-  post(($$"to").value, b) do (trouble: cstring):
+  post(($$"to").value, lit.bytes.raw) do (trouble: cstring):
     busy = false
     if sending:
-      ($$"air").textContent =
-        if trouble == "": cstring("Sending " & $shape.len & " lights.")
-        else: cstring("Can't reach it: " & $trouble)
+      if trouble == "": air "Sending " & $shape.len & " lights."
+      else: air "Can't reach it: " & $trouble
+
+proc toHost(lit: seq[Colour]) =
+  let since = clock() - sentAt
+  if link.isNil or link.readyState > 1:
+    if since > 2000:
+      sentAt = clock()
+      air(if link.isNil: "Connecting." else: "Lost the lights. Trying again.")
+      owed = 0
+      link = open(proc() = owed = max(0, owed - 1))
+    return
+  if link.readyState != 1 or link.bufferedAmount > 0: return
+  if route == Text and (since < 90 or (owed > 0 and since < 500)): return
+  sentAt = clock()
+  if route == Pixels:
+    for packet in ddp(lit.bytes, small): link.send(packet.raw)
+  else:
+    for text in json(lit.bytes, small):
+      link.send(cstring(text))
+      inc owed
+  air "Sending " & $shape.len & " lights" & (if route == Text: ", slowly: WLED 16 would be smoother." else: ".")
+
+proc broadcast(lit: seq[Colour]) =
+  if not sending: return
+  case route
+  of Nowhere: discard
+  of Bridge: toBridge(lit)
+  of Pixels, Text: toHost(lit)
 
 proc dreaming(): int = mixE.value.num
 
@@ -542,9 +594,19 @@ for id in [cstring"turns", "taper", "twist"]:
   lining = not lining
   ($$"line").pressed(lining)
   redraw())
-if served():                                        # only the bridge can reach the lights
-  ($$"bridge").hidden = false
-  ($$"nobridge").hidden = true
+proc settle(r: Route) =
+  route = r
+  ($$"bridge").hidden = r == Nowhere
+  ($$"nobridge").hidden = r != Nowhere
+  ($$"where-to").hidden = r != Bridge
+if served():                                        # who gave us this page?
+  probe do (version: float, arch: cstring):
+    if version < 0: settle(Bridge)
+    else:
+      small = arch == "esp8266"
+      settle(if version >= 16: Pixels else: Text)
+      if route == Text: ($$"linear").checked = false    # that way WLED corrects them
+      ($$"wound").click()
 ($$"find").on("click", proc(e: Ev) =
   ($$"air").textContent = "Looking."
   search do (names, addresses: seq[cstring]):
@@ -555,7 +617,9 @@ if served():                                        # only the bridge can reach 
       text.add $name & " (" & $addresses[i] & ")"
     ($$"air").textContent = cstring(text))
 ($$"send").on("click", proc(e: Ev) =
-  sending = not sending and ($$"to").value != ""
+  sending = not sending and (route != Bridge or ($$"to").value != "")
+  if not sending and route == Text and not link.isNil and link.readyState == 1:
+    link.send(cstring(jsonDone))
   ($$"send").pressed(sending)
   ($$"air").textContent = if sending: "Connecting." else: "Not sending.")
 onResize(dots)

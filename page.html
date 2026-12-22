@@ -70,13 +70,14 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 </div>
 <h2>Broadcast to WLED</h2>
 <div id="bridge" hidden>
-<label class="lab" for="to">Address</label>
-<div class="row"><input id="to" type="text" placeholder="wled-tree.local" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="find">Find it</button><button id="send" aria-pressed="false">Broadcast</button></div>
+<div id="where-to"><label class="lab" for="to">Address</label>
+<div class="row"><input id="to" type="text" placeholder="wled-tree.local" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="find">Find it</button></div></div>
+<div class="row"><button id="send" aria-pressed="false">Broadcast</button></div>
 <label class="tick"><input type="checkbox" id="base" checked>The string starts at the bottom of the tree</label>
 <label class="tick"><input type="checkbox" id="linear" checked>Correct the colours for LEDs. Turn off if WLED does it too and the lights look too dark.</label>
 <p id="air" class="soft" aria-live="polite">Not sending.</p>
 </div>
-<p id="nobridge" class="soft">This copy can't reach your lights, because web pages can't send UDP. Run serve.nim on a computer at home and open the page from there.</p>
+<p id="nobridge" class="soft">This copy can't reach your lights, because a secure web page isn't allowed to talk to a plain device at home. Put dreambox.htm on the WLED controller itself: open its address followed by /edit, upload the file, then open its address followed by /dreambox.htm.</p>
 <h2>Resolution and dither</h2>
 <div class="two">
 <div><label class="lab" for="res"><span>Resolution</span><span id="resV">64 × 40</span></label><input type="range" id="res" min="24" max="128" step="8" value="64"></div>

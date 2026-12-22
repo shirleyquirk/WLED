@@ -1,22 +1,14 @@
 ## Finding WLED controllers on the local network, and sending them light.
 import std/[monotimes, nativesockets, net, sequtils, strutils, times]
+import packets
 
 type Found* = tuple[name, address: string]
 
 const
   Realtime = Port(21324)          # WLED's default UDP port
-  Dnrgb = 4.char                  # "RGB, starting at light n": any number of lights
-  PerPacket = 489
-  Linger = 2.char                 # seconds before WLED goes back to its own effects
 
-iterator packets*(rgb: string): string =
-  ## Split three bytes per light into packets WLED understands.
-  for start in countup(0, rgb.len div 3 - 1, PerPacket):
-    yield Dnrgb & Linger & chr(start shr 8) & chr(start and 255) &
-          rgb[start * 3 ..< min(rgb.len, (start + PerPacket) * 3)]
-
-proc sendLights*(socket: Socket; address, rgb: string) =
-  for packet in packets(rgb): socket.sendTo(address, Realtime, packet)
+proc sendLights*(socket: Socket; address: string; rgb: Bytes) =
+  for packet in dnrgb(rgb): socket.sendTo(address, Realtime, cast[string](packet))
 
 # --- mDNS: ask everyone on the network a question, and wait a moment ---
 
