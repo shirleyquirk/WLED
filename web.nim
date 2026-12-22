@@ -32,6 +32,7 @@ type
 proc `$$`(id: cstring): El {.importjs: "document.getElementById(#)".}
 proc all(e: El, css: cstring): seq[El] {.importjs: "Array.from(#.querySelectorAll(#))".}
 proc on(e: El, name: cstring, f: proc(e: Ev)) {.importjs: "#.addEventListener(#, #)".}
+proc onLeave(f: proc()) {.importjs: "addEventListener('pagehide', #)".}
 proc onResize(f: proc()) {.importjs: "addEventListener('resize', #)".}
 proc click(e: El) {.importjs: "#.click()".}
 proc pressed(e: El, yes: bool) {.importjs: "#.setAttribute('aria-pressed', #)".}
@@ -58,16 +59,19 @@ proc slab(c: Canvas, x, y, w, h: int) {.importjs: "#.fillRect(@)".}
 proc dot(c: Canvas, x, y, r: float) {.importjs: "((c, x, y, r) => {c.beginPath(); c.arc(x, y, r, 0, 7); c.fill()})(#, #, #, #)".}
 proc newBytes(n: int): Raw {.importjs: "new Uint8Array(#)".}
 proc served(): bool {.importjs: "(location.protocol === 'http:')".}
+type Message {.importc.} = ref object               # bytes or text, the socket doesn't mind
 proc raw(b: Bytes): Raw {.importjs: "Uint8Array.from(#)".}
+proc message(b: Raw): Message {.importjs: "(#)".}
+proc message(s: cstring): Message {.importjs: "(#)".}
 proc post(to: cstring, b: Raw, done: proc(trouble: cstring)) {.importjs: """
   ((to, b, done) => fetch('/lights?to=' + encodeURIComponent(to), {method: 'POST', body: b})
     .then(async r => done(r.ok ? '' : await r.text()), () => done('The bridge has stopped.')))(#, #, #)""".}
-proc probe(done: proc(version: float, arch: cstring)) {.importjs: """
+proc probe(done: proc(version: float, arch, about: cstring)) {.importjs: """
   (done => fetch('/json/info').then(r => r.json())
-    .then(i => done(parseFloat(i.ver) || 0, i.arch || ''), () => done(-1, '')))(#)""".}
+    .then(i => done(parseFloat(i.ver) || 0, i.arch || '', 'WLED ' + i.ver + (i.release ? ', ' + i.release : '') + (i.brand && i.brand !== 'WLED' ? ', ' + i.brand : '')), () => done(-1, '', '')))(#)""".}
 proc open(heard: proc()): Socket {.importjs: """
-  (heard => {const s = new WebSocket('ws://' + location.host + '/ws'); s.onmessage = heard; return s})(#)""".}
-proc send(s: Socket, b: Raw) {.importjs: "#.send(#)".}
+  (heard => {const s = new WebSocket('ws://' + location.host + '/ws'); s.onmessage = e => {if (e.data === 'pong') heard()}; return s})(#)""".}
+proc send(s: Socket, m: Message) {.importjs: "#.send(#)".}
 proc send(s: Socket, b: cstring) {.importjs: "#.send(#)".}
 proc search(done: proc(names, addresses: seq[cstring])) {.importjs: """
   (done => fetch('/wleds').then(r => r.json())
@@ -160,8 +164,12 @@ var
   route = Nowhere
   small = false                 # an ESP8266: smaller packets
   link: Socket
-  owed: int                     # messages WLED hasn't answered yet
-  sentAt = 0.0
+  shownThere: Bytes             # what an older WLED is showing now
+  refresh = 0
+  queue: seq[Message]           # what's left of the frame being sent
+  waiting = false               # for WLED to answer
+  sentAt, countedAt = 0.0
+  sent = 0                      # frames since `countedAt`
   sending, busy = false         # broadcasting, and a frame still on its way
   last, live, view, next, shown: Frame
   glow: seq[Colour]
@@ -299,25 +307,60 @@ proc toBridge(lit: seq[Colour]) =
       if trouble == "": air "Sending " & $shape.len & " lights."
       else: air "Can't reach it: " & $trouble
 
+proc sendNext() =
+  ## One piece at a time, each with a ping behind it. WLED's pong brings the
+  ## next. Two pieces at once can share a network packet, and WLED drops those;
+  ## its other replies can be a second late, so they're no use for pacing.
+  if queue.len == 0: return
+  link.send(queue[0])
+  link.send(cstring(ping))
+  queue.delete(0)
+  sentAt = clock()
+
+proc answered() =
+  if not sending: queue = @[]
+  if queue.len > 0: sendNext()
+  else:
+    waiting = false
+    inc sent
+    let since = clock() - countedAt
+    if since > 1000 and sending:
+      let rate = $int(1000 * sent.float / since + 0.5) & " frames a second"
+      air "Sending " & $shape.len & " lights, " & rate &
+          (if route == Text: ". WLED 16 would be faster." else: ".")
+      sent = 0
+      countedAt = clock()
+
 proc toHost(lit: seq[Colour]) =
   let since = clock() - sentAt
   if link.isNil or link.readyState > 1:
     if since > 2000:
       sentAt = clock()
       air(if link.isNil: "Connecting." else: "Lost the lights. Trying again.")
-      owed = 0
-      link = open(proc() = owed = max(0, owed - 1))
+      queue = @[]
+      shownThere = @[]
+      waiting = false
+      link = open(answered)
     return
-  if link.readyState != 1 or link.bufferedAmount > 0: return
-  if route == Text and (since < 90 or (owed > 0 and since < 500)): return
-  sentAt = clock()
+  # Still sending the last frame? Then skip this one, unless WLED has gone quiet.
+  if link.readyState != 1 or (waiting and since < 1500): return
+  if waiting: shownThere = @[]                      # it went quiet: start afresh
+  waiting = true
+  queue = @[]
   if route == Pixels:
-    for packet in ddp(lit.bytes, small): link.send(packet.raw)
+    for packet in ddp(lit.bytes, small): queue.add packet.raw.message
   else:
-    for text in json(lit.bytes, small):
-      link.send(cstring(text))
-      inc owed
-  air "Sending " & $shape.len & " lights" & (if route == Text: ", slowly: WLED 16 would be smoother." else: ".")
+    inc refresh
+    for text in json(lit.bytes, shownThere, refresh, small): queue.add cstring(text).message
+  if queue.len == 0: waiting = false
+  sendNext()
+
+proc handBack() =
+  ## Let WLED go back to its own effects. WLED 16 does that by itself.
+  queue = @[]
+  shownThere = @[]
+  if route == Text and not link.isNil and link.readyState == 1:
+    link.send(cstring(jsonDone).message)
 
 proc broadcast(lit: seq[Colour]) =
   if not sending: return
@@ -651,10 +694,12 @@ proc settle(r: Route) =
   ($$"nobridge").hidden = r != Nowhere
   ($$"where-to").hidden = r != Bridge
 if served():                                        # who gave us this page?
-  probe do (version: float, arch: cstring):
+  probe do (version: float, arch, about: cstring):
     if version < 0: settle(Bridge)
     else:
       small = arch == "esp8266"
+      ($$"safe").hidden = false
+      ($$"about").textContent = about
       settle(if version >= 16: Pixels else: Text)
       if route == Text: ($$"linear").checked = false    # that way WLED corrects them
       ($$"wound").click()
@@ -669,10 +714,10 @@ if served():                                        # who gave us this page?
     ($$"air").textContent = cstring(text))
 ($$"send").on("click", proc(e: Ev) =
   sending = not sending and (route != Bridge or ($$"to").value != "")
-  if not sending and route == Text and not link.isNil and link.readyState == 1:
-    link.send(cstring(jsonDone))
+  if not sending: handBack()
   ($$"send").pressed(sending)
   ($$"air").textContent = if sending: "Connecting." else: "Not sending.")
+onLeave(proc() = (if sending: handBack()))
 onResize(dots)
 
 layout()

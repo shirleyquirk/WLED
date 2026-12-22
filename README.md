@@ -22,7 +22,8 @@ No computer needed: put the page on the controller.
 3. Open `http://<your WLED>/dreambox.htm` and press "Broadcast".
 
 It streams at full speed on WLED 16 or later, and slowly on 0.14 and 0.15.
-The page does the dreaming, so keep it open and in front.
+The page does the dreaming, so keep it open and in front. It is only a file on
+the controller: uploading a new one never touches WLED's own settings.
 
 Or serve it from a computer, which finds WLED by itself and uses UDP:
 

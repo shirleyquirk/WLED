@@ -23,6 +23,7 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--hot)}
 button,.file{font:600 16px Overpass,system-ui,sans-serif;min-height:44px;padding:9px 16px;border-radius:6px;border:1px solid var(--line);background:var(--deep);color:var(--ink);cursor:pointer}
 button[aria-pressed=true],.file.on{background:var(--ink);color:var(--deep)}
 :focus-visible,.file:focus-within{outline:3px solid var(--hot);outline-offset:2px}
+a.file{text-decoration:none}
 .file input{position:absolute;opacity:0;width:1px;height:1px}
 .in{display:grid;grid-template-columns:128px minmax(0,1fr);gap:14px;align-items:center;margin:18px 0}.in canvas{border:3px solid var(--deep)}.in p{margin:0}
 fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;margin:0 0 6px;display:flex;justify-content:space-between;width:100%}fieldset .row{margin:0}
@@ -90,6 +91,11 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <p id="air" class="soft" aria-live="polite">Not sending.</p>
 </div>
 <p id="nobridge" class="soft">This copy can't reach your lights, because a secure web page isn't allowed to talk to a plain device at home. Put dreambox.htm on the WLED controller itself: open its address followed by /edit, upload the file, then open its address followed by /dreambox.htm.</p>
+<div id="safe" hidden>
+<h2>Keep your WLED safe</h2>
+<p>This controller runs <span id="about"></span>. This page is just a file beside your settings: it doesn't change your pins, relay or presets. Save copies of both before you update WLED itself.</p>
+<div class="row"><a class="file" href="/cfg.json?download" download="wled_cfg.json">Save settings</a><a class="file" href="/presets.json?download" download="wled_presets.json">Save presets</a><a class="file" href="/">Open WLED</a></div>
+</div>
 <h2>Resolution and dither</h2>
 <div class="two">
 <div><label class="lab" for="res"><span>Resolution</span><span id="resV">64 × 40</span></label><input type="range" id="res" min="24" max="128" step="8" value="64"></div>
