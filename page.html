@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Watching and dreaming</title>
-<meta name="claude:search" content="A generative video toy on a simulated LED panel. It watches a video of fire, a sea, or a clip you choose, counts how each pixel behaves given its neighbours, then keeps generating its own endless version from weighted dice. A slider runs from watching to dreaming, with generated colour palettes and controls for resolution, shades and Bayer, noise, Floyd-Steinberg or Atkinson dithering. A stochastic cellular automaton that learns dynamic textures.">
+<meta name="claude:search" content="A generative video toy on a simulated LED panel. It watches a video of fire, a sea, or a clip you choose, counts how each pixel behaves given its neighbours, then keeps generating its own endless version from weighted dice. A slider runs from watching to dreaming, with generated colour palettes and controls for resolution, shades and Bayer, noise, Floyd-Steinberg or Atkinson dithering. It can also run on a spiral string of lights round a Christmas tree. A stochastic cellular automaton that learns dynamic textures.">
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--bg:#24262b;--deep:#0b0b0d;--ink:#f1efea;--soft:#b9b8b5;--line:#4a4d55;--hot:#ff8a4c}
@@ -27,6 +27,7 @@ button[aria-pressed=true],.file.on{background:var(--ink);color:var(--deep)}
 .in{display:grid;grid-template-columns:128px minmax(0,1fr);gap:14px;align-items:center;margin:18px 0}.in canvas{border:3px solid var(--deep)}.in p{margin:0}
 fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;margin:0 0 6px;display:flex;justify-content:space-between;width:100%}fieldset .row{margin:0}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:4px 28px}
+[hidden]{display:none!important}input[type=text]{flex:1 1 180px;font:16px Overpass,system-ui,sans-serif;min-height:44px;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:var(--deep);color:var(--ink)}.tick{display:flex;gap:10px;align-items:center;min-height:44px}.tick input{width:22px;height:22px;flex:none;accent-color:var(--hot)}
 #paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}#paths button{padding:6px 6px 8px}#paths i{display:block;height:34px;border-radius:3px;margin-bottom:6px}input:disabled{opacity:.35}
 #inks{display:flex;height:44px;border-radius:6px;overflow:hidden;border:1px solid var(--line)}#inks i{flex:1}#inks .off{display:none}
 .soft{color:var(--soft)}h2{font-size:21px;margin:28px 0 6px}
@@ -56,12 +57,24 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <div><label class="lab" for="chroma"><span>Strength</span><span id="chromaV"></span></label><input type="range" id="chroma" min="0" max="260"></div>
 </div>
 <p class="soft">Each palette is a curve that climbs from dark to light while its hue turns. Chance picks the curve. Geometry picks the shades: the few whose dithered mixes stay closest to it. The four strips use the same hue, turn and strength, so you can compare them. Temper colours ignore hue and turn: they come from the thickness of oxide on steel.</p>
+<h2>Shape</h2>
+<div class="row"><button id="flat" aria-pressed="true">Flat panel</button><button id="wound" aria-pressed="false">Christmas tree</button></div>
+<p class="soft">The tree is 900 lights on 15 m of string, wound about eight times round a cone 1.2 m wide and 1 m high. Fainter dots are on the far side.</p>
+<h2>Broadcast to WLED</h2>
+<div id="bridge" hidden>
+<label class="lab" for="to">Address</label>
+<div class="row"><input id="to" type="text" placeholder="wled-tree.local" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="find">Find it</button><button id="send" aria-pressed="false">Broadcast</button></div>
+<label class="tick"><input type="checkbox" id="base" checked>The string starts at the bottom of the tree</label>
+<label class="tick"><input type="checkbox" id="linear" checked>Correct the colours for LEDs. Turn off if WLED does it too and the lights look too dark.</label>
+<p id="air" class="soft" aria-live="polite">Not sending.</p>
+</div>
+<p id="nobridge" class="soft">This copy can't reach your lights, because web pages can't send UDP. Run serve.nim on a computer at home and open the page from there.</p>
 <h2>Resolution and dither</h2>
 <div class="two">
 <div><label class="lab" for="res"><span>Resolution</span><span id="resV">64 × 40</span></label><input type="range" id="res" min="24" max="128" step="8" value="64"></div>
 <div><label class="lab" for="sh"><span>Shades</span><span id="shV">7</span></label><input type="range" id="sh" min="2" max="7" value="7"></div>
 </div>
-<fieldset id="how"><legend>Dither</legend><div class="row"><button value="none" aria-pressed="true">None</button><button value="bayer" aria-pressed="false">Bayer</button><button value="noise" aria-pressed="false">Noise</button><button value="floyd" aria-pressed="false">Floyd–Steinberg</button><button value="atkinson" aria-pressed="false">Atkinson</button></div></fieldset>
+<fieldset id="how"><legend>Dither</legend><div class="row"><button value="none" aria-pressed="true">None</button><button value="bayer" aria-pressed="false">Bayer</button><button value="noise" aria-pressed="false">Noise</button><button value="floyd" aria-pressed="false">Floyd–Steinberg</button><button value="atkinson" aria-pressed="false">Atkinson</button><button value="golden" aria-pressed="false">Golden ratio</button><button value="string" aria-pressed="false">Along the string</button><button value="time" aria-pressed="false">Over time</button></div></fieldset>
 <fieldset id="where"><legend>Where it happens</legend><div class="row"><button value="after" aria-pressed="true">After it dreams</button><button value="before" aria-pressed="false">Before it watches</button></div></fieldset>
 <p class="soft">After: it dreams in seven shades and only the panel is dithered. Before: the video is dithered first, so the dots are all it ever sees, and it has to dream in dots. Changing the resolution makes it forget and watch again.</p>
 <h2>What it does</h2>
@@ -70,7 +83,7 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <p class="soft">Fire and Sea are synthetic. Your own clip stays in this browser and isn't uploaded. Steady shots of one texture work best: flames, water, smoke, leaves. Let it watch for half a minute before you pull the cable.</p>
 </main>
 <video id="vid" muted loop playsinline style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"></video>
-<!-- Compiled from Nim: web.nim, on top of dreambox.nim, dither.nim, palette.nim, temper.nim and scenes.nim. Edit those, not this. -->
+<!-- Compiled from Nim: web.nim, on top of dreambox.nim, dither.nim, tree.nim, palette.nim, temper.nim and scenes.nim. Edit those, not this. -->
 <script>
 @SCRIPT@
 </script>

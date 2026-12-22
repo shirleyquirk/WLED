@@ -13,6 +13,17 @@ and a thermostat that stops the fire eating the screen.
     nim c -d:release -r terminal.nim sea 48 floyd 4   # scene, width, dither, shades
     nim build.nims                                    # writes index.html
 
+### On real lights, with WLED
+
+    nim build.nims
+    nim c -d:release -r serve.nim           # then open http://localhost:8080
+    nim c -d:release -r serve.nim --lan     # let phones on your network open it too
+
+Pick "Christmas tree", press "Find it", then "Broadcast". Web pages can't send
+UDP, so `serve.nim` passes each frame on. With `--lan`, anyone on your network
+can control the lights. To match your own tree, change `Lights`,
+`StringLength`, `TreeWidth` and `TreeHeight` in `web.nim`.
+
 Built with Nim 1.6.14. `build.nims` also needs Node, to check that the native
 and JavaScript builds dream identical frames.
 
@@ -21,12 +32,14 @@ and JavaScript builds dream identical frames.
 | File | What it is |
 |---|---|
 | `dreambox.nim` | The whole algorithm. Imports nothing, does no I/O. Start here. |
-| `dither.nim` | Bayer, noise, Floyd–Steinberg, Atkinson |
+| `dither.nim` | Bayer, noise, golden ratio, Floyd–Steinberg, Atkinson, along the string, over time |
+| `tree.nim` | A string of lights wound round a cone: who is next to whom |
 | `palette.nim` | Palettes as curves through colour space, and which points to pick |
 | `temper.nim` | Temper colours, from the interference of light in oxide on steel |
 | `scenes.nim` | A synthetic fire and sea to watch |
 | `terminal.nim`, `web.nim`, `page.html` | The two front ends |
-| `same.nim` | Prints five checksums. A port that prints the same five is right. |
+| `wled.nim`, `serve.nim` | Finding WLED controllers, and the bridge from the page to them |
+| `same.nim` | Prints 16 checksums. A port that prints the same 16 is right. |
 
 ## Known gaps
 

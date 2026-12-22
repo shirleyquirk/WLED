@@ -1,6 +1,6 @@
 ## The browser front end: buttons, video in, pixels out. The box itself is in dreambox.nim.
 import std/[math, sugar]
-import dreambox, dither, scenes, palette
+import dreambox, dither, scenes, palette, tree
 
 # --- the few bits of the browser it needs ---
 
@@ -18,6 +18,7 @@ type
   Files {.importc.} = ref object
   El {.importc.} = ref object
     value, textContent, src: cstring
+    checked, hidden: bool
     width, height, clientWidth, readyState, videoWidth, videoHeight: int
     style: Style
     files: Files
@@ -49,6 +50,17 @@ proc pause(v: El) {.importjs: "#.pause()".}
 proc fill(e: El, r, g, b: float) {.importjs: "#.style.background = 'rgb(' + [#, #, #].join(' ') + ')'".}
 proc paintStrip(e: El, css: cstring) {.importjs: "#.style.background = #".}
 proc enable(e: El, yes: bool) {.importjs: "#.disabled = !(#)".}
+proc ink(c: Canvas, r, g, b: int) {.importjs: "#.fillStyle = 'rgb(' + [#, #, #].join(' ') + ')'".}
+proc slab(c: Canvas, x, y, w, h: int) {.importjs: "#.fillRect(@)".}
+proc dot(c: Canvas, x, y, r: float) {.importjs: "((c, x, y, r) => {c.beginPath(); c.arc(x, y, r, 0, 7); c.fill()})(#, #, #, #)".}
+proc newBytes(n: int): Bytes {.importjs: "new Uint8Array(#)".}
+proc served(): bool {.importjs: "(location.protocol === 'http:')".}
+proc post(to: cstring, b: Bytes, done: proc(trouble: cstring)) {.importjs: """
+  ((to, b, done) => fetch('/lights?to=' + encodeURIComponent(to), {method: 'POST', body: b})
+    .then(async r => done(r.ok ? '' : await r.text()), () => done('The bridge has stopped.')))(#, #, #)""".}
+proc search(done: proc(names, addresses: seq[cstring])) {.importjs: """
+  (done => fetch('/wleds').then(r => r.json())
+    .then(l => done(l.map(w => w.name), l.map(w => w.address)), () => done([], [])))(#)""".}
 proc newCanvas(): El {.importjs: "document.createElement('canvas')".}
 proc every(f: proc(), ms: int): Timer {.importjs: "setInterval(#, #)".}
 proc stop(t: Timer) {.importjs: "clearInterval(#)".}
@@ -81,6 +93,17 @@ const
       for v in c.mitems: v = 255 * i / 6
     grey
 
+  # The tree: change these to match your own string.
+  Lights = 900
+  StringLength = 15.0             # metres
+  TreeWidth = 1.2
+  TreeHeight = 1.0
+  (ViewW, ViewH) = (640, 400)     # how big it's drawn
+
+type Spot = object                # a light as seen from the front
+  x, y: float
+  front: bool
+
 let
   (outE, srcE, panelE, mixE, say) = ($$"out", $$"src", $$"panel", $$"mix", $$"say")
   (resE, shadesE, vid) = ($$"res", $$"sh", $$"vid")
@@ -104,8 +127,15 @@ var
   box: Box
   show: Show
   ramp: Ramp
-  light, level: Light
-  last, live, panel, next, shown: Frame
+  wound = false                 # lights round a tree, or a flat panel
+  fir: Tree
+  spots: seq[Spot]
+  shape: Shape
+  picture: Picture              # the video, always a rectangle
+  light, level: Light           # its brightness at each light, and the dream's
+  debt: Debt
+  sending, busy = false         # broadcasting, and a frame still on its way
+  last, live, view, next, shown: Frame
   glow: seq[Colour]
   outC, srcC, grabC: Canvas
   outI, srcI: Image
@@ -115,7 +145,7 @@ var
 proc fromVideo(): bool =
   if vid.readyState < 2: return false
   let
-    (w, h) = (light.w, light.h)
+    (w, h) = (picture.w, picture.h)
     s = min(vid.videoWidth / w, vid.videoHeight / h)
     (sw, sh) = (w.float * s, h.float * s)
   grabC.draw(vid, (vid.videoWidth.float - sw) / 2, (vid.videoHeight.float - sh) / 2, sw, sh, w, h)
@@ -123,7 +153,7 @@ proc fromVideo(): bool =
   var histogram: array[256, int]
   for i in 0 ..< w * h:
     let v = 0.3 * px[i * 4].float + 0.59 * px[i * 4 + 1].float + 0.11 * px[i * 4 + 2].float
-    light.cells[i] = v
+    picture.cells[i] = v
     inc histogram[min(255, int(v))]
   var (sum, l, u) = (0, -1, 255)
   for v in 0 .. 255:
@@ -139,8 +169,8 @@ proc fromVideo(): bool =
     total: Ramp
     n: array[7, int]
   for i in 0 ..< w * h:
-    let v = clamp((light.cells[i] - lo) / (hi - lo), 0.0, 1.0)
-    light.cells[i] = v
+    let v = clamp((picture.cells[i] - lo) / (hi - lo), 0.0, 1.0)
+    picture.cells[i] = v
     let k = min(6, int(v * 7))
     inc n[k]
     for j in 0 .. 2: total[k][j] += px[i * 4 + j].float
@@ -153,8 +183,9 @@ proc fromVideo(): bool =
 proc watch() =
   if source == FromVideo:
     if not fromVideo(): return
-  else: show.next(light, dice)
-  light.dither(live, box.levels, (if where == Before: how else: Dither.None), dice)
+  else: show.next(picture, dice)
+  if wound: fir.wrap(picture, light) else: light = picture.cells
+  light.dither(live, box.levels, (if where == Before: how else: Dither.None), shape, debt, dice)
   if primed: box.learn(last, live)
   primed = true
   swap(last, live)              # `last` is now the newest frame
@@ -175,30 +206,60 @@ proc shadesOf(s: int): Ramp =
       let i = min(5, int(t * 6))
       for j in 0 .. 2: result[v][j] = ramp[i][j] + (ramp[i + 1][j] - ramp[i][j]) * (t * 6 - i.float)
 
-proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0) =
+proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
+  if not wound:
+    for i, colour in lit:
+      for j in 0 .. 2: img.data[i * 4 + j] = colour[j]
+      img.data[i * 4 + 3] = 255
+    c.put(img)
+    return
+  c.ink(0, 0, 0)
+  c.slab(0, 0, ViewW, ViewH)
+  for front in [false, true]:                       # far side first, and fainter
+    let seen = if front: 1.0 else: 0.3
+    for i, s in spots:
+      if s.front == front:
+        c.ink(int(lit[i][0] * seen), int(lit[i][1] * seen), int(lit[i][2] * seen))
+        c.dot(s.x, s.y, if front: 3.6 else: 2.4)
+
+proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardable.} =
   ## `ease` fades between frames, like an LED's afterglow: 1 = no fade, 0 = off.
-  var s = box.levels
   let thin = thinned()
   if thin:
     var bright: array[MaxLevels, float]
-    for v in 0 ..< s:
-      bright[v] = v.float / float(s - 1)
+    for v in 0 ..< box.levels:
+      bright[v] = v.float / float(box.levels - 1)
       if tinted: bright[v] = mixed.blend(tint, bright[v] * reach(shades))
-    for i in 0 ..< f.cells.len: level.cells[i] = bright[f.cells[i].int]
-    s = shades
-    level.dither(shown, s, how, dice)
-  let pal = shadesOf(s)
-  let px = img.data
-  for i in 0 ..< f.cells.len:
-    let k = if thin: shown.cells[i].int else: f.cells[i].int
+    for i, v in f: level[i] = bright[v]
+    level.dither(shown, shades, how, shape, debt, dice)
+  let pal = shadesOf(if thin: shades else: box.levels)
+  var lit = newSeq[Colour](f.len)
+  for i in 0 ..< f.len:
+    lit[i] = pal[if thin: shown[i] else: f[i]]
+    if ease > 0:
+      for j in 0 .. 2: glow[i][j] += ease * (lit[i][j] - glow[i][j])
+      lit[i] = glow[i]
+  c.plot(img, lit)
+  lit
+
+proc broadcast(lit: seq[Colour]) =
+  if not sending or busy: return                    # late frames are dropped, not queued
+  let
+    linear = ($$"linear").checked
+    fromBase = wound and ($$"base").checked
+    b = newBytes(lit.len * 3)
+  for i in 0 ..< lit.len:
+    let colour = lit[if fromBase: lit.len - 1 - i else: i]
     for j in 0 .. 2:
-      var v = pal[k][j]
-      if ease > 0:
-        glow[i][j] += ease * (v - glow[i][j])
-        v = glow[i][j]
-      px[i * 4 + j] = v
-    px[i * 4 + 3] = 255
-  c.put(img)
+      let v = colour[j] / 255
+      b[i * 3 + j] = 255 * (if linear: pow(v, 2.2) else: v) + 0.5
+  busy = true
+  post(($$"to").value, b) do (trouble: cstring):
+    busy = false
+    if sending:
+      ($$"air").textContent =
+        if trouble == "": cstring("Sending " & $shape.len & " lights.")
+        else: cstring("Can't reach it: " & $trouble)
 
 proc dreaming(): int = mixE.value.num
 
@@ -222,7 +283,7 @@ proc glide() =
 proc dreamFromStatic() =
   fromStatic = false
   mixE.value = "100"
-  panel.noise(dice, box.levels)
+  view.noise(dice, box.levels)
 
 proc tick() =
   let cableOut = dreaming() == 100 and not warming
@@ -230,7 +291,7 @@ proc tick() =
     watch()
     if warming:
       let
-        goal = max(500, 1200 * 2560 div light.cells.len)
+        goal = clamp(1200 * 2560 div shape.len, 500, 2000)
         t = clock()
       while box.seen < goal and clock() - t < 28: watch()
       if box.seen >= goal:
@@ -238,12 +299,12 @@ proc tick() =
         if fromStatic: dreamFromStatic()
         elif not touched: glide()
   if warming or dreaming() == 0 or box.seen == 0:
-    for i, v in last.cells: next.cells[i] = v
+    for i, v in last: next[i] = v
   else:
     let mix = if cableOut: 0.0 else: pow(1 - dreaming() / 100, 2.5)
-    box.dream(panel, next, last, mix, dice)
-  swap(panel, next)
-  paint(outC, outI, panel, if running: 0.55 else: 1.0)
+    box.dream(view, next, last, mix, dice)
+  swap(view, next)
+  broadcast paint(outC, outI, view, if running: 0.55 else: 1.0)
   if not cableOut: paint(srcC, srcI, last)
   tell()
 
@@ -283,7 +344,7 @@ proc cable() =
     if dreaming() == 100 or not running: vid.pause() else: vid.play()
 
 proc start() =                                      # forget everything, watch again
-  box = newBox(if where == Before: shades else: MaxLevels)
+  box = newBox(shape, if where == Before: shades else: MaxLevels)
   primed = false
   warming = source != FromVideo
   ramp = case source
@@ -293,40 +354,59 @@ proc start() =                                      # forget everything, watch a
   if source == FromVideo: mixE.value = "0"
   else:
     show = initShow(if source == FromFire: Fire else: Sea)
-    for _ in 1 .. 150: show.next(light, dice)
+    for _ in 1 .. 150: show.next(picture, dice)
     watch()
-    for i, v in last.cells: panel.cells[i] = v
+    for i, v in last: view[i] = v
   swatches()
   cable()
 
 proc redraw() =
   swatches()
   if not running:
-    paint(outC, outI, panel, 1)
+    paint(outC, outI, view, 1)
     tell()
 
-proc dots() = panelE.toggle("bare", outE.clientWidth / outE.width < 4)
+proc dots() = panelE.toggle("bare", wound or outE.clientWidth / outE.width < 4)
 
-proc resize(w: int) =
-  let h = w * 5 div 8
-  light = initGrid[float](w, h)
+proc layout() =                                     # after a change of size or shape
+  let
+    w = if wound: 64 else: resE.value.num
+    h = w * 5 div 8
+  picture = initPicture(w, h)
+  if wound:
+    fir = initTree(Lights, StringLength, TreeWidth, TreeHeight)
+    shape = fir.shape
+    spots = @[]
+    let scale = 330 / TreeHeight
+    for i in 0 ..< Lights:
+      let
+        (angle, down) = fir.place(i)
+        r = down * TreeWidth / 2 * scale
+      spots.add Spot(x: ViewW / 2 + r * sin(angle), front: cos(angle) >= 0,
+                     y: 30 + down * TreeHeight * scale + 0.12 * r * cos(angle))
+  else: shape = panel(w, h)
+  light = newSeq[float](shape.len)
   level = light
-  last = initGrid[uint8](w, h)
+  last = newSeq[uint8](shape.len)
   live = last
-  panel = last
+  view = last
   next = last
   shown = last
-  glow = newSeq[Colour](w * h)
-  for e in [outE, srcE, grab]:
-    e.width = w
-    e.height = h
+  debt = @[]
+  glow = newSeq[Colour](shape.len)
+  grab.width = w
+  grab.height = h
+  for e in [outE, srcE]:
+    e.width = if wound: ViewW else: w
+    e.height = if wound: ViewH else: h
   outC = outE.canvas
   srcC = srcE.canvas
   grabC = grab.canvas
-  outI = outC.image(w, h)
-  srcI = srcC.image(w, h)
+  outI = outC.image(outE.width, outE.height)
+  srcI = srcC.image(outE.width, outE.height)
   panelE.setVar("--w", w)
   panelE.setVar("--h", h)
+  resE.enable(not wound)
   dots()
 
 proc run(yes: bool) =
@@ -346,7 +426,9 @@ proc choose(s: Source) =
   start()
 
 proc label() =
-  ($$"resV").textContent = cstring($resE.value & " × " & $(resE.value.num * 5 div 8))
+  ($$"resV").textContent = cstring(
+    if wound: $Lights & " lights"
+    else: $resE.value & " × " & $(resE.value.num * 5 div 8))
   ($$"shV").textContent = shadesE.value
 
 proc press(group: El, value: cstring) =
@@ -377,14 +459,16 @@ mixE.on("input", proc(e: Ev) = (touched = true; cable()))
 panelE.on("pointerdown", proc(e: Ev) =              # throw in some light
   let
     r = outE.rect
-    (cx, cy) = (int((e.clientX - r.left) / r.width * panel.w.float), int((e.clientY - r.top) / r.height * panel.h.float))
-    reach = panel.w div 16
-  for y in max(0, cy - reach) .. min(panel.h - 1, cy + reach):
-    for x in max(0, cx - reach) .. min(panel.w - 1, cx + reach):
-      if (x - cx) ^ 2 + (y - cy) ^ 2 <= reach ^ 2: panel[x, y] = uint8(box.levels - 1)
+    x = (e.clientX - r.left) / r.width * outE.width.float
+    y = (e.clientY - r.top) / r.height * outE.height.float
+    near = outE.width / 16
+  for i in 0 ..< shape.len:
+    let (cx, cy) = if wound: (spots[i].x, spots[i].y) else: (shape.x[i].float, shape.y[i].float)
+    if hypot(cx - x, cy - y) <= near and (not wound or spots[i].front):
+      view[i] = uint8(box.levels - 1)
   redraw())
 resE.on("input", proc(e: Ev) = label())
-resE.on("change", proc(e: Ev) = (resize(resE.value.num); start(); redraw()))
+resE.on("change", proc(e: Ev) = (layout(); start(); redraw()))
 shadesE.on("input", proc(e: Ev) =
   shades = shadesE.value.num
   label()
@@ -422,9 +506,35 @@ for path in Path:
       tint.path = path
       tinted = true
       redraw())
+for tied in [false, true]:
+  capture tied:
+    ($$(if tied: cstring"wound" else: "flat")).on("click", proc(e: Ev) =
+      wound = tied
+      ($$"wound").pressed(wound)
+      ($$"flat").pressed(not wound)
+      layout()
+      label()
+      start()
+      redraw())
+if served():                                        # only the bridge can reach the lights
+  ($$"bridge").hidden = false
+  ($$"nobridge").hidden = true
+($$"find").on("click", proc(e: Ev) =
+  ($$"air").textContent = "Looking."
+  search do (names, addresses: seq[cstring]):
+    if names.len > 0: ($$"to").value = addresses[0]
+    var text = if names.len == 0: "None answered. Type its address instead." else: "Found "
+    for i, name in names:
+      if i > 0: text.add ", "
+      text.add $name & " (" & $addresses[i] & ")"
+    ($$"air").textContent = cstring(text))
+($$"send").on("click", proc(e: Ev) =
+  sending = not sending and ($$"to").value != ""
+  ($$"send").pressed(sending)
+  ($$"air").textContent = if sending: "Connecting." else: "Not sending.")
 onResize(dots)
 
-resize(64)
+layout()
 choose(FromFire)
 run(running)
 tick()

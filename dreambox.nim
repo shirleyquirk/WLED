@@ -4,7 +4,8 @@
 ##   watch:  box.learn(old, new); swap(old, new)                # each video frame
 ##   dream:  box.dream(old, new, live, mix, dice); swap(old, new)
 ##
-## `old` and `new` are two different grids of the same size.
+## `old` and `new` are two different frames of the same shape. The shape can be
+## anything: a panel, or a string of lights round a tree (see tree.nim).
 ##
 ## This file is the whole algorithm. It imports nothing and does no I/O.
 ## Counting is all integers. The dice and the thermostat use doubles, but only
@@ -12,14 +13,18 @@
 ## the parts that need a fixed-point format.
 
 type
-  Grid*[T] = object
-    w*, h*: int
-    cells*: seq[T]
-  Frame* = Grid[uint8]          # grey levels 0 ..< levels
+  Frame* = seq[uint8]           # grey levels 0 ..< levels, one per cell
+  Shape* = object
+    ## Who is next to whom. Cells are done in order, so number them such that
+    ## `left` and `above` always come earlier.
+    left*, right*, above*, below*: seq[int]   # a cell, or Off
+    zone*: seq[int]                           # 0..15: roughly where it is
+    x*, y*: seq[int]                          # for patterned dithers only
   Dice* = object
     state: uint32
 
 const
+  Off* = -1                     # no neighbour that way
   CellBits = 3
   Row = 1 shl CellBits          # counters per context, one per grey level
   Edge = Row - 1                # the spare code: a neighbour off the panel
@@ -43,19 +48,40 @@ type
   Shares = array[MaxLevels, float]        # one number per grey level
   Context = array[Bits.len, int]          # where in `count` each context starts
   Box* = ref object
+    shape: Shape
     levels*: range[2 .. MaxLevels]
     seen*: int                            # frames watched
     count: array[Base[Bits.len] * Row, uint16]
     target: Shares                        # brightness it remembers
     now: Shares                           # brightness of the dream in progress
 
-# --- grids and dice ---
+# --- shapes and dice ---
 
-func initGrid*[T](w, h: int): Grid[T] =
-  Grid[T](w: w, h: h, cells: newSeq[T](w * h))
+func add*(s: var Shape; x, y, zone, left, right, above, below: int) =
+  s.x.add x
+  s.y.add y
+  s.zone.add zone
+  s.left.add left
+  s.right.add right
+  s.above.add above
+  s.below.add below
 
-template `[]`*[T](g: Grid[T]; x, y: int): T = g.cells[y * g.w + x]
-template `[]=`*[T](g: var Grid[T]; x, y: int; v: T) = g.cells[y * g.w + x] = v
+func len*(s: Shape): int = s.zone.len
+
+func beside*(side: seq[int]; cell: int): int =
+  ## Neighbours of neighbours: `s.left.beside(s.below[i])`.
+  if cell == Off: Off else: side[cell]
+
+func panel*(w, h: int): Shape =
+  for y in 0 ..< h:
+    for x in 0 ..< w:
+      let i = y * w + x
+      result.add(
+        x, y, zone = (y * Zones div h) * Zones + x * Zones div w,
+        left = if x > 0: i - 1 else: Off,
+        right = if x < w - 1: i + 1 else: Off,
+        above = if y > 0: i - w else: Off,
+        below = if y < h - 1: i + w else: Off)
 
 func initDice*(seed: uint32): Dice = Dice(state: if seed == 0: 1'u32 else: seed)
 
@@ -68,52 +94,51 @@ func roll*(d: var Dice): float =
   float(d.state shr 8) / 16777216.0
 
 func noise*(f: var Frame; d: var Dice; levels: int) =
-  for c in f.cells.mitems: c = uint8(int(d.roll * levels.float))
+  for c in f.mitems: c = uint8(int(d.roll * levels.float))
 
 # --- the box ---
 
-proc newBox*(levels: range[2 .. MaxLevels] = MaxLevels): Box =
-  result = Box(levels: levels)
+proc newBox*(shape: Shape; levels: range[2 .. MaxLevels] = MaxLevels): Box =
+  result = Box(shape: shape, levels: levels)
   for v in 0 ..< levels: result.now[v] = 1 / levels
 
-func at(f: Frame; x, y: int): int {.inline.} =
-  if x < 0 or y < 0 or x >= f.w or y >= f.h: Edge else: f[x, y].int
+func at(f: Frame; cell: int): int {.inline.} =
+  if cell == Off: Edge else: f[cell].int
 
-func look(ctx: var Context; old, new: Frame; x, y: int) =
-  ## `old` is the last frame. `new` is this one, finished only to the left
-  ## and above, which is why everything runs in raster order. The order of the
+func look(ctx: var Context; s: Shape; old, new: Frame; cell: int) =
+  ## `old` is the last frame. `new` is this one, finished only as far as this
+  ## cell, so it can see the neighbours to the left and above. The order of the
   ## key, most useful first, is a judgement by eye, not a measurement.
   let
-    me = old.at(x, y)
-    below = old.at(x, y + 1)
-    left = new.at(x - 1, y)
-    above = new.at(x, y - 1)
-    right = old.at(x + 1, y)
-    zone = (y * Zones div old.h) * Zones + x * Zones div old.w
-    key = me or below shl 3 or left shl 6 or above shl 9 or right shl 12 or zone shl 15
+    me = old[cell].int
+    below = old.at(s.below[cell])
+    left = new.at(s.left[cell])
+    above = new.at(s.above[cell])
+    right = old.at(s.right[cell])
+    key = me or below shl 3 or left shl 6 or above shl 9 or right shl 12 or
+          s.zone[cell] shl 15
   for i, bits in Bits:
     ctx[i] = (Base[i] + (key and (1 shl bits - 1))) * Row
 
-func ease(shares: var Shares; tally: Shares; pixels: int; rate: float) =
-  ## Move each level's share of the panel towards this frame's.
-  for v, share in shares.mpairs: share += rate * (tally[v] / pixels.float - share)
+func ease(shares: var Shares; tally: Shares; cells: int; rate: float) =
+  ## Move each level's share of the lights towards this frame's.
+  for v, share in shares.mpairs: share += rate * (tally[v] / cells.float - share)
 
 proc learn*(box: Box; old, new: Frame) =
   inc box.seen
   var
     ctx: Context
     tally: Shares
-  for y in 0 ..< new.h:
-    for x in 0 ..< new.w:
-      let v = new[x, y].int
-      tally[v] += 1
-      ctx.look(old, new, x, y)
-      for row in ctx:
-        if box.count[row + v] == high(uint16):   # full: halve the lot, keep the odds
-          for q in 0 ..< box.levels:
-            box.count[row + q] = box.count[row + q] shr 1
-        inc box.count[row + v]
-  box.target.ease(tally, new.cells.len, max(1 / box.seen, SlowestRate))
+  for cell, level in new:
+    let v = level.int
+    tally[v] += 1
+    ctx.look(box.shape, old, new, cell)
+    for row in ctx:
+      if box.count[row + v] == high(uint16):     # full: halve the lot, keep the odds
+        for q in 0 ..< box.levels:
+          box.count[row + q] = box.count[row + q] shr 1
+      inc box.count[row + v]
+  box.target.ease(tally, new.len, max(1 / box.seen, SlowestRate))
 
 func recall(box: Box; ctx: Context): int =
   ## The most specific memory with enough sightings behind it.
@@ -144,19 +169,18 @@ func thermostat(box: Box): Shares =
 
 proc dream*(box: Box; old: Frame; new: var Frame; live: Frame; mix: float;
             d: var Dice) =
-  ## `mix` is the share of pixels taken from the live video: 0 = cable out.
+  ## `mix` is the share of cells taken from the live video: 0 = cable out.
   let heat = box.thermostat
   var
     ctx: Context
     tally: Shares
-  for y in 0 ..< new.h:
-    for x in 0 ..< new.w:
-      var v: int
-      if mix > 0 and d.roll < mix:
-        v = live[x, y].int
-      else:
-        ctx.look(old, new, x, y)
-        v = box.pick(box.recall(ctx), heat, d)
-      new[x, y] = v.uint8
-      tally[v] += 1
-  box.now.ease(tally, new.cells.len, Settle)
+  for cell in 0 ..< new.len:
+    var v: int
+    if mix > 0 and d.roll < mix:
+      v = live[cell].int
+    else:
+      ctx.look(box.shape, old, new, cell)
+      v = box.pick(box.recall(ctx), heat, d)
+    new[cell] = v.uint8
+    tally[v] += 1
+  box.now.ease(tally, new.len, Settle)

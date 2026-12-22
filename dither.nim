@@ -1,17 +1,13 @@
-## Dithering: brightness 0..1 to a few shades.
+## Dithering: brightness 0..1 to a few shades, on any shape.
 import dreambox
 
 type
-  Light* = Grid[float]          # brightness 0..1
+  Light* = seq[float]           # brightness 0..1, one per cell
   Dither* = enum
     None = "none", Bayer = "bayer", Noise = "noise",
-    Floyd = "floyd", Atkinson = "atkinson"
-  Spill = tuple[dx, dy: int; share: float]
-
-const
-  FloydSpill: array[4, Spill] = [(1, 0, 7/16), (-1, 1, 3/16), (0, 1, 5/16), (1, 1, 1/16)]
-  AtkinsonSpill: array[6, Spill] = [(1, 0, 1/8), (2, 0, 1/8), (-1, 1, 1/8),
-                                    (0, 1, 1/8), (1, 1, 1/8), (0, 2, 1/8)]
+    Floyd = "floyd", Atkinson = "atkinson",
+    Golden = "golden", String = "string", Time = "time"
+  Debt* = seq[float]            # what each cell still owes: only Time keeps it
 
 func bayer(x, y: int): float =
   ## 8x8 threshold: interleave the bits of x xor y with the bits of y.
@@ -21,35 +17,61 @@ func bayer(x, y: int): float =
     v = v or ((y shr b) and 1) shl (4 - 2 * b)
   (v.float + 0.5) / 64
 
-func diffuse(src: Light; dst: var Frame; shades: int; spill: openArray[Spill]) =
-  let top = float(shades - 1)
-  var work = src.cells
-  for y in 0 ..< src.h:
-    for x in 0 ..< src.w:
-      let
-        i = y * src.w + x
-        q = max(0, min(shades - 1, int(max(0.0, work[i]) * top + 0.5)))
-        miss = work[i] - q.float / top
-      dst.cells[i] = q.uint8
-      for s in spill:
-        let (tx, ty) = (x + s.dx, y + s.dy)
-        if tx >= 0 and tx < src.w and ty < src.h:
-          work[ty * src.w + tx] += miss * s.share
+func golden(i: int): float =
+  ## Steps of the golden ratio never bunch up, however long the run.
+  let v = (i.float + 0.5) * 0.6180339887498949
+  v - float(int(v))
 
-func dither*(src: Light; dst: var Frame; shades: int; how: Dither; d: var Dice) =
+func diffuse(src: Light; dst: var Frame; shades: int; how: Dither; s: Shape) =
+  ## Hand each cell's rounding error to neighbours that haven't been done yet.
+  let top = float(shades - 1)
+  var work = src
+  for i in 0 ..< src.len:
+    let
+      q = max(0, min(shades - 1, int(max(0.0, work[i]) * top + 0.5)))
+      miss = work[i] - q.float / top
+      right = s.right[i]
+      below = s.below[i]
+    dst[i] = q.uint8
+    template give(cell: int; share: float) =
+      if cell != Off: work[cell] += miss * share
+    case how
+    of Floyd:
+      give right, 7/16
+      give s.left.beside(below), 3/16
+      give below, 5/16
+      give s.right.beside(below), 1/16
+    of Atkinson:
+      give right, 1/8
+      give s.right.beside(right), 1/8
+      give s.left.beside(below), 1/8
+      give below, 1/8
+      give s.right.beside(below), 1/8
+      give s.below.beside(below), 1/8
+    else:                                        # String: straight along
+      give right, 1.0
+
+func dither*(src: Light; dst: var Frame; shades: int; how: Dither; s: Shape;
+             debt: var Debt; d: var Dice) =
+  let top = float(shades - 1)
+  template cut(v: float): uint8 = min(shades - 1, int(v)).uint8
   case how
-  of Floyd: src.diffuse(dst, shades, FloydSpill)
-  of Atkinson: src.diffuse(dst, shades, AtkinsonSpill)
-  of None, Bayer, Noise:
-    # None cuts brightness into equal bins. The others round between shades,
-    # with a threshold that varies, so they span one fewer.
-    for y in 0 ..< src.h:
-      for x in 0 ..< src.w:
-        let
-          u = src[x, y]
-          v = case how
-              of Bayer: u * float(shades - 1) + bayer(x, y)
-              of Noise: u * float(shades - 1) + d.roll
-              of None: u * shades.float
-              of Floyd, Atkinson: 0.0            # handled above
-        dst[x, y] = min(shades - 1, int(v)).uint8
+  of Floyd, Atkinson, String: src.diffuse(dst, shades, how, s)
+  # None cuts brightness into equal bins. The rest round between shades, with
+  # a threshold that varies, so they span one fewer.
+  of None:
+    for i, u in src: dst[i] = cut(u * shades.float)
+  of Bayer:
+    for i, u in src: dst[i] = cut(u * top + bayer(s.x[i], s.y[i]))
+  of Golden:
+    for i, u in src: dst[i] = cut(u * top + golden(i))
+  of Noise:
+    for i, u in src: dst[i] = cut(u * top + d.roll)
+  of Time:                                       # the error waits for the next frame
+    if debt.len != src.len:
+      debt = newSeq[float](src.len)              # start out of step, or all blink as one
+      for i in 0 ..< src.len: debt[i] = (golden(i) - 0.5) / top
+    for i, u in src:
+      let want = u + debt[i]
+      dst[i] = cut(max(0.0, want * top + 0.5))
+      debt[i] = max(-1.0, min(1.0, want - dst[i].float / top))
