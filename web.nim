@@ -19,7 +19,7 @@ type
   File {.importc.} = ref object
   Files {.importc.} = ref object
   El {.importc.} = ref object
-    value, textContent, src: cstring
+    value, defaultValue, textContent, src: cstring
     checked, hidden: bool
     width, height, clientWidth, readyState, videoWidth, videoHeight: int
     style: Style
@@ -72,6 +72,8 @@ proc send(s: Socket, b: cstring) {.importjs: "#.send(#)".}
 proc search(done: proc(names, addresses: seq[cstring])) {.importjs: """
   (done => fetch('/wleds').then(r => r.json())
     .then(l => done(l.map(w => w.name), l.map(w => w.address)), () => done([], [])))(#)""".}
+proc keep(id, value: cstring) {.importjs: "((k, v) => {try {localStorage.setItem('dreambox-' + k, v)} catch {}})(#, #)".}
+proc kept(id: cstring): cstring {.importjs: "((k) => {try {return localStorage.getItem('dreambox-' + k) || ''} catch {return ''}})(#)".}
 proc newCanvas(): El {.importjs: "document.createElement('canvas')".}
 proc every(f: proc(), ms: int): Timer {.importjs: "setInterval(#, #)".}
 proc stop(t: Timer) {.importjs: "clearInterval(#)".}
@@ -145,6 +147,9 @@ var
   ramp: Ramp
   wound = false                 # lights round a tree, or a flat panel
   fir: Tree
+  mapping = Mapping(above: true, zoom: 1)
+  spin = 0.0                    # turns a minute
+  fromAbove = true              # which way the preview looks
   spots: seq[Spot]
   shape: Shape
   picture: Picture              # the video, always a rectangle
@@ -207,7 +212,7 @@ proc watch() =
   if source == FromVideo:
     if not fromVideo(): return
   else: show.next(picture, dice)
-  if wound: fir.wrap(picture, light) else: light = picture.cells
+  if wound: (mapping.spun += spin / 60 * 0.04; fir.cover(picture, mapping, light)) else: light = picture.cells
   light.dither(live, box.levels, (if where == Before: how else: Dither.None), shape, debt, dice)
   if primed: box.learn(last, live)
   primed = true
@@ -249,7 +254,7 @@ proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
     for i, s in spots:
       if s.front == front:
         c.ink(int(lit[i][0] * seen), int(lit[i][1] * seen), int(lit[i][2] * seen))
-        c.dot(s.x, s.y, if front: 3.6 else: 2.4)
+        c.dot(s.x, s.y, if fromAbove: 3.0 elif front: 3.6 else: 2.4)
 
 proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardable.} =
   ## `ease` fades between frames, like an LED's afterglow: 1 = no fade, 0 = off.
@@ -434,13 +439,31 @@ proc measure() =
   fir = initTree(Lights, StringLength, ($$"turns").value.num / 10,
                  ($$"taper").value.num / 10, ($$"twist").value.num / 360)
   spots = @[]
-  let scale = 330 / TreeHeight
   for i in 0 ..< Lights:
-    let
-      (angle, down, radius) = fir.place(i)
-      r = radius * scale
-    spots.add Spot(x: ViewW / 2 + r * sin(angle), front: cos(angle) >= 0,
-                   y: 30 + down * TreeHeight * scale + 0.12 * r * cos(angle))
+    let (angle, down, radius) = fir.place(i)
+    if fromAbove:
+      let r = 185 * radius / (fir.width / 2)
+      spots.add Spot(x: ViewW / 2 + r * sin(angle), y: ViewH / 2 + r * cos(angle), front: true)
+    else:
+      let
+        scale = 330 / TreeHeight
+        r = radius * scale
+      spots.add Spot(x: ViewW / 2 + r * sin(angle), front: cos(angle) >= 0,
+                     y: 30 + down * TreeHeight * scale + 0.12 * r * cos(angle))
+  mapping.zoom = ($$"zoom").value.num / 100
+  mapping.right = ($$"right").value.num / 100
+  mapping.down = ($$"down").value.num / 100
+  mapping.open = ($$"open").value.num / 100
+  spin = ($$"spin").value.num / 2
+  if spin == 0: mapping.spun = 0
+  for id in [cstring"zoom", "right", "down", "open"]:
+    ($$cstring($id & "V")).textContent = cstring($($$id).value & "%")
+  ($$"spinV").textContent = cstring($spin & " a minute")
+  ($$"open").enable(mapping.above)
+  ($$"over").pressed(mapping.above)
+  ($$"round").pressed(not mapping.above)
+  ($$"top").pressed(fromAbove)
+  ($$"side").pressed(not fromAbove)
   ($$"turnsV").textContent = cstring($(($$"turns").value.num / 10))
   ($$"taperV").textContent = cstring($(($$"taper").value.num / 10))
   ($$"twistV").textContent = cstring($(($$"twist").value) & "°")
@@ -587,9 +610,37 @@ for tied in [false, true]:
       label()
       start()
       redraw())
-for id in [cstring"turns", "taper", "twist"]:
-  ($$id).on("input", proc(e: Ev) = (measure(); redraw()))
-  ($$id).on("change", proc(e: Ev) = (layout(); start(); redraw()))
+const Tweaks = [cstring"turns", "taper", "twist", "zoom", "right", "down", "open", "spin"]
+for id in Tweaks:
+  let saved = kept(id)
+  if saved != "": ($$id).value = saved
+  capture id:
+    ($$id).on("input", proc(e: Ev) = (measure(); redraw()))
+    ($$id).on("change", proc(e: Ev) = (keep(id, ($$id).value); layout(); start(); redraw()))
+if kept("round") == "yes": mapping.above = false
+if kept("base") == "no": ($$"base").checked = false
+($$"base").on("change", proc(e: Ev) = keep("base", if ($$"base").checked: cstring"yes" else: "no"))
+($$"reset").on("click", proc(e: Ev) =
+  for id in Tweaks:
+    ($$id).value = ($$id).defaultValue
+    keep(id, "")
+  layout()
+  start()
+  redraw())
+for above in [false, true]:
+  capture above:
+    ($$(if above: cstring"over" else: "round")).on("click", proc(e: Ev) =
+      mapping.above = above
+      fromAbove = above
+      keep("round", if above: cstring"no" else: "yes")
+      layout()
+      start()
+      redraw())
+    ($$(if above: cstring"top" else: "side")).on("click", proc(e: Ev) =
+      fromAbove = above
+      measure()
+      redraw())
+fromAbove = mapping.above
 ($$"line").on("click", proc(e: Ev) =
   lining = not lining
   ($$"line").pressed(lining)

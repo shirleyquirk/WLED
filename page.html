@@ -60,12 +60,24 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <h2>Shape</h2>
 <div class="row"><button id="flat" aria-pressed="true">Flat panel</button><button id="wound" aria-pressed="false">Christmas tree</button></div>
 <div id="fit" hidden>
+<fieldset><legend>Lay the picture</legend><div class="row"><button id="over" aria-pressed="true">Over it, from above</button><button id="round" aria-pressed="false">Round it</button></div></fieldset>
+<fieldset><legend>Preview</legend><div class="row"><button id="top" aria-pressed="true">From above</button><button id="side" aria-pressed="false">From the front</button></div></fieldset>
+<h2>The picture</h2>
+<div class="two">
+<div><label class="lab" for="zoom"><span>Size</span><span id="zoomV"></span></label><input type="range" id="zoom" min="40" max="400" value="100"></div>
+<div><label class="lab" for="open"><span>Spread out the middle</span><span id="openV"></span></label><input type="range" id="open" min="0" max="100" value="0"></div>
+<div><label class="lab" for="right"><span>Move right</span><span id="rightV"></span></label><input type="range" id="right" min="-50" max="50" value="0"></div>
+<div><label class="lab" for="down"><span>Move down</span><span id="downV"></span></label><input type="range" id="down" min="-50" max="50" value="0"></div>
+<div><label class="lab" for="spin"><span>Spin</span><span id="spinV"></span></label><input type="range" id="spin" min="-20" max="20" value="0"></div>
+</div>
+<p class="soft">From above, the tip of the tree is the middle of the picture and the front of the tree is its bottom edge.</p>
+<h2>The string</h2>
 <div class="two">
 <div><label class="lab" for="turns"><span>Turns</span><span id="turnsV"></span></label><input type="range" id="turns" min="60" max="160" value="115"></div>
 <div><label class="lab" for="taper"><span>Slim and tight at the top</span><span id="taperV"></span></label><input type="range" id="taper" min="10" max="30" value="16"></div>
 <div><label class="lab" for="twist"><span>Turn to face front</span><span id="twistV"></span></label><input type="range" id="twist" min="0" max="359" value="0"></div>
 </div>
-<div class="row"><button id="line" aria-pressed="false">Line up the lights</button></div>
+<div class="row"><button id="line" aria-pressed="false">Line up the lights</button><button id="reset">Reset the sliders</button></div>
 <p class="soft">900 lights on 15 m of string, 1 m high. With these settings the string reaches <span id="width"></span> across at the bottom. To match a real tree, broadcast to it and press Line up the lights: white should run straight down the front, and red down the back. If the white line leans or winds round, change the turns. If it bends, change the tightness.</p>
 </div>
 <h2>Broadcast to WLED</h2>

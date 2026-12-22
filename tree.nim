@@ -47,17 +47,49 @@ func place*(tree: Tree; i: int): tuple[angle, down, radius: float] =
   let u = tree.along(i)
   (2 * PI * (tree.turns * u + tree.twist), pow(u, 1.25), tree.width / 2 * pow(u, tree.taper))
 
-func wrap*(tree: Tree; pic: Picture; dst: var Light) =
-  ## Put a picture on the tree, once on the front and mirrored on the back, so
-  ## there is no seam. Each light averages the height its turn stands for.
-  let reach = int(pic.h.float / tree.turns / 2)
+type Mapping* = object
+  ## How a picture is laid on the tree.
+  above*: bool                    # laid over it like a disc, or wrapped round it
+  zoom*: float                    # 2 = the picture twice as big
+  right*, down*: float            # shift, in pictures
+  open*: float                    # from above: 0 = as seen, 1 = the middle spread out
+  spun*: float                    # turns the picture has been rotated
+
+func fold(v: float): float =
+  ## Past an edge the picture carries on as its own reflection.
+  let t = abs(v) - 2 * floor(abs(v) / 2)
+  if t > 1: 2 - t else: t
+
+func sample(pic: Picture; u, v: float): float =
+  ## Brightness at 0..1 across and down, blended from the nearest four.
+  let
+    x = fold(u) * (pic.w - 1).float
+    y = fold(v) * (pic.h - 1).float
+    (x0, y0) = (int(x), int(y))
+    (x1, y1) = (min(pic.w - 1, x0 + 1), min(pic.h - 1, y0 + 1))
+    (fx, fy) = (x - x0.float, y - y0.float)
+  (pic[x0, y0] * (1 - fx) + pic[x1, y0] * fx) * (1 - fy) +
+    (pic[x0, y1] * (1 - fx) + pic[x1, y1] * fx) * fy
+
+func cover*(tree: Tree; pic: Picture; m: Mapping; dst: var Light) =
+  ## From above, the tip is the middle of the picture and the front of the tree
+  ## is its bottom edge. Wrapped, the picture appears once on the front and
+  ## mirrored on the back, so there is no seam.
   for i in 0 ..< tree.lights:
     let
-      (angle, down, _) = tree.place(i)
-      x = int((0.5 + arcsin(sin(angle)) / PI) * (pic.w.float - 0.001))
-      y = int(down * pic.h.float)
-    var sum, n = 0.0
-    for row in max(0, y - reach) .. min(pic.h - 1, y + reach):
-      sum += pic[x, row]
-      n += 1
-    dst[i] = sum / n
+      (facing, down, _) = tree.place(i)
+      angle = facing + 2 * PI * m.spun
+    if m.above:
+      let
+        far = pow(tree.along(i), tree.taper * (1 - m.open) + 0.5 * m.open) / 2 / m.zoom
+        x = far * sin(angle) * pic.h.float / pic.w.float    # keep circles round
+        y = far * cos(angle)
+      dst[i] = pic.sample(0.5 + x - m.right, 0.5 + y - m.down)
+    else:
+      let x = 0.5 + arcsin(sin(angle)) / PI / m.zoom - m.right
+      # Turns are far apart, so each light stands for the height around it.
+      var sum = 0.0
+      for step in -2 .. 2:
+        let y = clamp(down + step.float / 5 / tree.turns, 0.0, 1.0)
+        sum += pic.sample(x, 0.5 + (y - 0.5) / m.zoom - m.down)
+      dst[i] = sum / 5
