@@ -109,20 +109,23 @@ proc effects(done: proc(names: seq[cstring])) {.importjs: """
 type Film {.importc.} = ref object
 proc later(f: proc()) {.importjs: "setTimeout(#, 30)".}
 proc close(f: Film) {.importjs: "#.close()".}
+proc why(f: Film): cstring {.importjs: "(#.why || '')".}
 proc scan(f: File, progress: proc(done: float),
           done: proc(times: seq[float], small: seq[Bytes], w, h: int, film: Film)) {.importjs: """
   (async (file, progress, done) => {
     // Plays a video through at double speed, keeping tiny copies of its frames.
     const v = document.createElement('video'), url = URL.createObjectURL(file);
-    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+    v.muted = true; v.playsInline = true; v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.preload = 'auto'; v.src = url;
     v.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0;pointer-events:none';
     document.body.append(v);
     const film = {v, close() {v.pause(); v.remove(); URL.revokeObjectURL(url)}};
     const times = [], small = [];
     const until = (name, ms) => new Promise((yes, no) => {
-      v.addEventListener(name, yes, {once: true}); v.addEventListener('error', no, {once: true}); setTimeout(no, ms)});
+      v.addEventListener(name, yes, {once: true}); v.addEventListener('error', () => no(v.error || new Error('error')), {once: true}); setTimeout(() => no(new Error('it never loaded')), ms)});
     try {
-      if (v.readyState < 2) await until('loadeddata', 20000);
+      // An iPhone loads nothing but the size until it's told to play.
+      if (v.readyState < 1) await until('loadedmetadata', 20000);
+      if (!v.videoWidth) throw new Error('no picture in it');
       const long = Math.max(v.videoWidth, v.videoHeight), most = Math.min(1, 1280 / long);
       film.w = Math.round(v.videoWidth * most); film.h = Math.round(v.videoHeight * most);
       const s = 640 / long, w = Math.round(v.videoWidth * s), h = Math.round(v.videoHeight * s), B = 8;
@@ -138,8 +141,8 @@ proc scan(f: File, progress: proc(done: float),
         times.push(t); small.push(Array.from(sum, a => a / (3 * B * B) | 0));
         progress(Math.min(1, t / v.duration));
       };
+      await Promise.race([v.play(), new Promise((_, no) => setTimeout(() => no(new Error('it would not play')), 15000))]);
       v.playbackRate = 2;
-      await v.play();
       await new Promise(end => {
         let over = false; const stop = () => {over = true; end()};
         v.addEventListener('ended', stop, {once: true});
@@ -149,7 +152,7 @@ proc scan(f: File, progress: proc(done: float),
         next();
       });
       v.pause();
-    } catch (e) { console.warn('scan', e && e.message); times.length = 0; }
+    } catch (e) { film.why = (e && (e.message || e.name || 'code ' + e.code)) || 'unknown'; times.length = 0; }
     done(times, small, film.w || 0, film.h || 0, film);
   })(#, #, #)""".}
 proc pictures(f: Film, at: seq[float], each: proc(k: int, grey: seq[int]), done: proc()) {.importjs: """
@@ -1289,7 +1292,7 @@ proc setEnds(fresh = false) =
 
 proc placeAll(dots: seq[seq[Seen]]): string =
   ## Turn what was seen into places, and say how it went.
-  let s = survey(dots, @Strings)
+  let s = survey(dots, Strings)
   var
     seen = 0
     good = 0
@@ -1330,7 +1333,7 @@ proc readFilm(f: File; side: int) =
     if found2.len == 0:
       film.close()
       run(true)
-      mapSay(if times.len < 10: "This browser can't play that video." else:
+      mapSay(if times.len < 10: "This browser couldn't read that video: " & $film.why & "." else:
         "There's no whole round of blinking in that video. Start the pattern first, then film for 40 seconds.")
       return
     let (a, b) = found2[0]
@@ -1344,7 +1347,7 @@ proc readFilm(f: File; side: int) =
       film.close()
       mapSay "Working out where they are."
       later(proc() =
-        found[side] = finder.seen
+        found[side] = finder.seen(Strings)
         if side == 1 and found[0].len == 0:
           mapSay "Do the front first."
           return
@@ -1373,7 +1376,9 @@ for side in 0 .. 1:
       else: "The tree is blinking. Film all of it from the front for 40 seconds, then choose the video here."))
 ($$"byCamera").on("click", proc(e: Ev) = useMap(true))
 ($$"bySliders").on("click", proc(e: Ev) = useMap(false))
-if loadMap($kept("map")):
+const GivenMap = staticRead("tree-map.txt")
+let ownMap = loadMap($kept("map"))                 # measured in this browser
+if ownMap or loadMap(GivenMap):   # or the one this page came with
   setEnds()
   useMap(kept("trust") != "no")
 for s in 0 ..< Strings.len:
@@ -1400,7 +1405,7 @@ if served():                                        # who gave us this page?
       listLoops()
       onTree = true
       ($$"blinkBox").hidden = false
-      if measured.len == 0:                         # another phone may have measured it
+      if not ownMap:                                # another phone may have measured it
         fetchBytes("/tree-map.txt") do (file: Bytes):
           var text = ""
           for b in file: text.add char(b)
