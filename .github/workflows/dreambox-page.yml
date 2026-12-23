@@ -42,7 +42,8 @@ jobs:
         working-directory: usermods/dreambox/test/page
         run: |
           pip install --break-system-packages -q playwright
-          python3 -m playwright install --with-deps webkit
+          python3 -m playwright install --with-deps webkit chromium
+          python3 test_send.py dreambox.htm
           python3 test_page.py dreambox.htm chrome webkit
 
   iphone:

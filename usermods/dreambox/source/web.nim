@@ -127,10 +127,13 @@ var
   small = false                 # an ESP8266: smaller packets
   link: Socket
   queue: seq[Message]           # what's left of the frame being sent
+  flying: seq[tuple[at: float; last: bool]] # sent, and not answered yet; is it a frame's last piece?
+  lag = 0.0                     # how long an answer takes, in ms
+  due = false                   # the next piece goes in a moment
   waiting = false               # for WLED to answer
   leaving = false               # hand the lights back once it has
   failures = 0                  # in a row
-  sentAt, countedAt = 0.0
+  sentAt, heardAt, countedAt = 0.0
   sent = 0                      # frames since `countedAt`
   sending, busy = false         # broadcasting, and a frame still on its way
   last, live, view, next, shown: Frame
@@ -312,8 +315,8 @@ proc spread(lit: seq[Colour]): seq[Colour] =
 
 proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
   if not wound:
-    for i, colour in lit:
-      for j in 0 .. 2: img.data[i * 4 + j] = colour[j]
+    for i in 0 ..< lit.len:
+      for j in 0 .. 2: img.data[i * 4 + j] = lit[i][j]
       img.data[i * 4 + 3] = 255
     c.put(img)
     return
@@ -321,7 +324,8 @@ proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
   c.slab(0, 0, ViewW, ViewH)
   for front in [false, true]:                       # far side first, and fainter
     let seen = if front: 1.0 else: 0.3
-    for i, s in dots:
+    for i in 0 ..< dots.len:                        # by number: `for s in dots` copies each in JS
+      template s: Dot = dots[i]
       if s.front == front and s.on:
         c.ink(int(lit[i][0] * seen), int(lit[i][1] * seen), int(lit[i][2] * seen))
         c.dot(s.x, s.y, if fromAbove: 3.0 elif front: 3.6 else: 2.4)
@@ -364,21 +368,35 @@ proc toBridge(lit: seq[Colour]) =
       if trouble == "": air "Sending " & $lit.len & " lights."
       else: air "Can't reach it: " & $trouble
 
+const
+  Ahead = 3                     # pieces on their way at once: more might not fit WLED's memory
+  Apart = 12                    # ms between them
+
 proc sendNext() =
-  ## One piece at a time, each with a ping behind it. WLED's pong brings the
-  ## next. Two pieces at once can share a network packet, and WLED drops those;
-  ## its other replies can be a second late, so they're no use for pacing.
-  if queue.len == 0: return
+  ## Send a piece of the frame, with a ping behind it: WLED's pong says it has
+  ## landed, and its other replies can be a second late. A slow network can take
+  ## 100 ms to bring one, so don't wait for each. But keep them apart, because
+  ## two pieces at once can share a network packet, and WLED drops those.
+  if queue.len == 0 or flying.len >= Ahead or link.isNil or link.readyState != 1: return
+  let early = Apart - int(clock() - sentAt)
+  if early > 0:
+    if not due:
+      due = true
+      later(proc() = (due = false; sendNext()), early)
+    return
   link.send(queue[0])
   link.send(cstring(ping))
   queue.delete(0)
   sentAt = clock()
+  flying.add (at: sentAt, last: queue.len == 0)
+  sendNext()
 
 proc handBack() =
   ## Let WLED go back to its own effects, and let go of the connection. A
   ## phone puts hidden pages to sleep, and a controller still talking to a
   ## sleeping page runs out of memory.
   queue = @[]
+  flying = @[]
   if not link.isNil:
     link.close()
     link = nil
@@ -393,7 +411,6 @@ proc landed() =
   ## A whole frame has arrived. Count it, and say how it's going.
   waiting = false
   failures = 0
-  sentAt = clock()
   if leaving:
     handBack()
     return
@@ -402,13 +419,20 @@ proc landed() =
   if since > 1000 and sending:
     let rate = $int(1000 * sent.float / since + 0.5) & " frames a second"
     air "Sending " & $held.len & " lights, " & rate &
-        (if route == Text: ". WLED 16 would be faster." else: ".")
+        (if route == Text: ". WLED 16 would be faster."
+         elif lag > 50: ". WLED takes " & $int(lag) & " ms to answer: ticking Disable WiFi sleep in its WiFi settings may help."
+         else: ".")
     sent = 0
     countedAt = clock()
 
 proc answered() =
-  if not sending: queue = @[]
-  if queue.len > 0: sendNext() else: landed()
+  heardAt = clock()
+  if flying.len == 0: return                        # we'd given up on that one
+  lag += 0.1 * (heardAt - flying[0].at - lag)
+  let last = flying[0].last
+  flying.delete(0)
+  if last: landed()
+  sendNext()
 
 proc toOld(lit: seq[Colour]) =
   # Late frames are dropped, not queued. A short rest after each one leaves the
@@ -417,11 +441,11 @@ proc toOld(lit: seq[Colour]) =
   if waiting or clock() - sentAt < rest: return
   waiting = true
   tellWled(cstring(json(lit.bytes))) do (trouble: cstring):
+    sentAt = clock()
     if trouble == "": landed()
     else:
       waiting = false
       leaving = false
-      sentAt = clock()
       inc failures
       if failures >= 5:
         sending = false
@@ -430,19 +454,19 @@ proc toOld(lit: seq[Colour]) =
       elif sending: air "No luck (" & $trouble & "). Trying again shortly."
 
 proc toHost(lit: seq[Colour]) =
-  let since = clock() - sentAt
   if link.isNil or link.readyState > 1:
-    if since > 2000:
+    if clock() - sentAt > 2000:
       sentAt = clock()
       air(if link.isNil: "Connecting." else: "Lost the lights. Trying again.")
       queue = @[]
-      waiting = false
+      flying = @[]
       link = open(answered)
     return
-  # Still sending the last frame? Then skip this one, unless WLED has gone quiet.
-  if link.readyState != 1 or (waiting and since < 1500): return
-  waiting = true
-  queue = @[]
+  if link.readyState != 1: return
+  if clock() - max(sentAt, heardAt) > 1500:         # it has gone quiet: start afresh
+    queue = @[]
+    flying = @[]
+  if queue.len > 0 or flying.len >= Ahead: return   # still busy, so skip this frame
   for packet in ddp(lit.bytes, small): queue.add packet.raw.message
   sendNext()
 
