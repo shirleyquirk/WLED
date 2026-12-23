@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dreambox @BUILD@</title>
+<meta name="claude:search" content="A generative video toy on a simulated LED panel. It watches a video of fire, a sea, or a clip you choose, counts how each pixel behaves given its neighbours, then keeps generating its own endless version from weighted dice. A slider runs from watching to dreaming, with generated colour palettes and controls for resolution, shades and Bayer, noise, Floyd-Steinberg or Atkinson dithering. It can also run on a spiral string of lights round a Christmas tree. A stochastic cellular automaton that learns dynamic textures.">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#24262b;--deep:#0b0b0d;--ink:#f1efea;--soft:#b9b8b5;--line:#4a4d55;--hot:#ff8a4c}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+main{max-width:920px;margin:0 auto;padding:20px 16px 48px}
+html{scroll-padding-top:calc(50vh + 20px)}h1{font-size:32px;line-height:1.05;font-weight:800;margin:0 0 6px}p{margin:0 0 12px;max-width:66ch}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.stick{position:sticky;top:0;z-index:2;background:var(--bg);margin:0 -16px;padding:8px 16px}
+.panel{position:relative;max-width:calc(50vh*1.6);margin:0 auto;background:#000;border:8px solid var(--deep);border-radius:6px;touch-action:manipulation;cursor:crosshair}
+canvas{display:block;width:100%;aspect-ratio:64/40;image-rendering:pixelated}
+.panel::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 50% 50%,transparent 42%,#000 68%) 0 0/calc(100%/var(--w,64)) calc(100%/var(--h,40))}.panel.bare::after{display:none}
+.knob{margin:18px 0 6px}.ends{display:flex;justify-content:space-between;font-weight:600}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--hot)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+button,.file{font:600 16px Overpass,system-ui,sans-serif;min-height:44px;padding:9px 16px;border-radius:6px;border:1px solid var(--line);background:var(--deep);color:var(--ink);cursor:pointer}
+button[aria-pressed=true],.file.on{background:var(--ink);color:var(--deep)}
+:focus-visible,.file:focus-within{outline:3px solid var(--hot);outline-offset:2px}
+a.file{text-decoration:none}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+.in{display:grid;grid-template-columns:128px minmax(0,1fr);gap:14px;align-items:center;margin:18px 0}.in canvas{border:3px solid var(--deep)}.in p{margin:0}
+fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;margin:0 0 6px;display:flex;justify-content:space-between;width:100%}fieldset .row{margin:0}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:4px 28px}
+[hidden]{display:none!important}input[type=text]{flex:1 1 180px;font:16px Overpass,system-ui,sans-serif;min-height:44px;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:var(--deep);color:var(--ink)}.tick{display:flex;gap:10px;align-items:center;min-height:44px}.tick input{width:22px;height:22px;flex:none;accent-color:var(--hot)}
+.steps{padding-left:22px}.steps li{margin:10px 0}.steps .file,.steps button{display:inline-block;margin:4px 0}
+#solo{background:var(--deep);border:1px solid var(--line);border-radius:8px;padding:14px 16px}.fx{font-weight:800;font-size:18px}#solo p:last-child{margin:0}
+#paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}#paths button{padding:6px 6px 8px}#paths i{display:block;height:34px;border-radius:3px;margin-bottom:6px}input:disabled{opacity:.35}
+#inks{display:flex;height:44px;border-radius:6px;overflow:hidden;border:1px solid var(--line)}#inks i{flex:1}#inks .off{display:none}
+.soft{color:var(--soft)}h2{font-size:21px;margin:28px 0 6px}
+</style>
+</head>
+<body>
+<main>
+<h1>Watching and dreaming</h1>
+<p id="build" class="soft">Dreambox page, @BUILD@</p>
+<div class="stick"><div class="panel" id="panel"><canvas id="out" width="64" height="40" role="img" aria-label="Simulated LED panel"></canvas></div></div>
+<div class="knob">
+<div class="ends"><label for="mix">Watching</label><span>Dreaming</span></div>
+<input type="range" id="mix" min="0" max="100" value="0" aria-label="From watching to dreaming">
+</div>
+<div class="row">
+<button id="fire" aria-pressed="true">Fire</button><button id="sea" aria-pressed="false">Sea</button>
+<label class="file" id="fileL">Your video<input type="file" id="file" accept="video/*,image/gif"></label>
+</div>
+<div id="savedBox" hidden><p class="lab">Loops on the tree</p><div class="row" id="saved"></div></div>
+<div id="clip" hidden><div class="row"><button id="faithful" aria-pressed="true">Real colours</button><button id="negative" aria-pressed="false">Negative</button></div><p class="soft">With the slider at Watching, your clip simply plays. Negative lights the dark parts, which helps a dark figure against a bright sky.</p></div>
+<div class="row"><button id="play">Pause</button><button id="noise">Start from static</button></div>
+<div class="in"><canvas id="src" width="64" height="40" role="img" aria-label="The incoming video"></canvas><p id="say" aria-live="off"></p></div>
+<h2>Palette</h2>
+<div id="inks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div id="paths"><button id="smooth" aria-pressed="false"><i></i>OKLab, smooth</button><button id="okedge" aria-pressed="false"><i></i>OKLab, to the edge</button><button id="hsluv" aria-pressed="false"><i></i>HSLuv</button><button id="temper" aria-pressed="false"><i></i>Temper colours</button></div>
+<div class="row"><button id="another">New palette</button><button id="own" aria-pressed="true">Its own colours</button></div>
+<div class="two">
+<div><label class="lab" for="hue"><span>Starting hue</span><span id="hueV"></span></label><input type="range" id="hue" min="0" max="359"></div>
+<div><label class="lab" for="turn"><span>Turn</span><span id="turnV"></span></label><input type="range" id="turn" min="-300" max="300"></div>
+<div><label class="lab" for="chroma"><span>Strength</span><span id="chromaV"></span></label><input type="range" id="chroma" min="0" max="260"></div>
+</div>
+<p class="soft">Each palette is a curve that climbs from dark to light while its hue turns. Chance picks the curve. Geometry picks the shades: the few whose dithered mixes stay closest to it. The four strips use the same hue, turn and strength, so you can compare them. Temper colours ignore hue and turn: they come from the thickness of oxide on steel.</p>
+<h2>Shape</h2>
+<div class="row"><button id="flat" aria-pressed="true">Flat panel</button><button id="wound" aria-pressed="false">Christmas tree</button></div>
+<div id="fit" hidden>
+<fieldset><legend>Lay the picture</legend><div class="row"><button id="over" aria-pressed="true">Over it, from above</button><button id="round" aria-pressed="false">Round it</button></div></fieldset>
+<fieldset><legend>Preview</legend><div class="row"><button id="top" aria-pressed="true">From above</button><button id="side" aria-pressed="false">From the front</button></div></fieldset>
+<h2>The picture</h2>
+<div class="two">
+<div><label class="lab" for="zoom"><span>Size</span><span id="zoomV"></span></label><input type="range" id="zoom" min="40" max="400" value="100"></div>
+<div><label class="lab" for="open"><span>Spread out the middle</span><span id="openV"></span></label><input type="range" id="open" min="0" max="100" value="0"></div>
+<div><label class="lab" for="right"><span>Move right</span><span id="rightV"></span></label><input type="range" id="right" min="-50" max="50" value="0"></div>
+<div><label class="lab" for="down"><span>Move down</span><span id="downV"></span></label><input type="range" id="down" min="-50" max="50" value="0"></div>
+<div><label class="lab" for="spin"><span>Spin</span><span id="spinV"></span></label><input type="range" id="spin" min="-20" max="20" value="0"></div>
+</div>
+<p class="soft">From above, the tip of the tree is the middle of the picture and the front of the tree is its bottom edge.</p>
+<h2>Where the lights are</h2>
+<p>The dream goes by which lights are next to each other, so this matters more than anything else here. Every light blinks its own number, and a video of that shows where each one is.</p>
+<ol class="steps">
+<li><span id="blinkBox" hidden><button id="blink">Blink the lights</button></span> The tree blinks by itself, so you can leave this page.</li>
+<li>Prop your phone up facing the front, two or three metres away, with the whole tree in view. Dim the room, and film 40 seconds without moving it.</li>
+<li><label class="file">Choose the video<input type="file" id="filmFront" accept="video/*"></label></li>
+<li>For a better idea of the back, film it from behind too. <label class="file">Choose the back view<input type="file" id="filmBack" accept="video/*"></label></li>
+</ol>
+<p id="mapSay" aria-live="polite"></p>
+<div id="mapped" hidden>
+<div class="row"><button id="byCamera" aria-pressed="false">Use the measured lights</button><button id="bySliders" aria-pressed="true">Use an even spiral</button></div>
+<fieldset><legend>Lights hanging in the trunk, kept dark</legend><div class="two">
+<div><label class="lab" for="off0a"><span>String 1, first</span><span id="off0aV"></span></label><input type="range" id="off0a" min="0" max="200" value="0"></div>
+<div><label class="lab" for="off0b"><span>String 1, last</span><span id="off0bV"></span></label><input type="range" id="off0b" min="0" max="200" value="0"></div>
+<div><label class="lab" for="off1a"><span>String 2, first</span><span id="off1aV"></span></label><input type="range" id="off1a" min="0" max="200" value="0"></div>
+<div><label class="lab" for="off1b"><span>String 2, last</span><span id="off1bV"></span></label><input type="range" id="off1b" min="0" max="200" value="0"></div>
+<div><label class="lab" for="off2a"><span>String 3, first</span><span id="off2aV"></span></label><input type="range" id="off2a" min="0" max="200" value="0"></div>
+<div><label class="lab" for="off2b"><span>String 3, last</span><span id="off2bV"></span></label><input type="range" id="off2b" min="0" max="200" value="0"></div>
+</div></fieldset>
+</div>
+<div class="row"><button id="line" aria-pressed="false">Check the front</button><button id="ring" aria-pressed="false">Check the height</button></div>
+<p class="soft">Broadcast to the tree and check. Front: white should run straight down the front and red down the back. Height: a level ring should fall from top to bottom.</p>
+<div id="model">
+<h2>The string, as an even spiral</h2>
+<div class="two">
+<div><label class="lab" for="turns"><span>Turns</span><span id="turnsV"></span></label><input type="range" id="turns" min="60" max="160" value="115"></div>
+<div><label class="lab" for="taper"><span>Slim and tight at the top</span><span id="taperV"></span></label><input type="range" id="taper" min="10" max="30" value="16"></div>
+<div><label class="lab" for="twist"><span>Turn to face front</span><span id="twistV"></span></label><input type="range" id="twist" min="0" max="359" value="0"></div>
+</div>
+<div class="row"><button id="reset">Reset the sliders</button></div>
+<p class="soft">900 lights on 15 m of string, 1 m high. With these settings the string reaches <span id="width"></span> across at the bottom.</p>
+</div>
+</div>
+<h2>Broadcast to WLED</h2>
+<div id="bridge" hidden>
+<div id="where-to"><label class="lab" for="to">Address</label>
+<div class="row"><input id="to" type="text" placeholder="wled-tree.local" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="find">Find it</button></div></div>
+<div class="row"><button id="send" aria-pressed="false">Broadcast</button></div>
+<label class="tick"><input type="checkbox" id="base" checked>The string starts at the bottom of the tree</label>
+<label class="tick"><input type="checkbox" id="linear" checked>Correct the colours for LEDs. Turn off if WLED does it too and the lights look too dark.</label>
+<p id="air" class="soft" aria-live="polite">Not sending.</p>
+<p class="soft">Broadcasting stops when this page is in the background, and carries on when you come back. Have it open in one place at a time.</p>
+</div>
+<p id="nobridge" class="soft">This copy can't reach your lights, because a secure web page isn't allowed to talk to a plain device at home. Put dreambox.htm on the WLED controller itself: open its address followed by /edit, upload the file, then open its address followed by /dreambox.htm.</p>
+<h2>Put your videos on the tree</h2>
+<p>Pick a few videos or GIFs. Each one is shrunk, learned from and stored, laid on the tree the way your sliders are now, so the tree can play it and dream from it with this page closed. That takes as long as each clip lasts, up to a minute: keep the page open until it's done.</p>
+<div class="row"><label class="file">Choose videos<input type="file" id="many" accept="video/*,image/gif" multiple></label></div>
+<p id="jobSay" class="soft" aria-live="polite"></p>
+<p id="noDream" class="soft" hidden>This WLED can play them, but it has no slider for dreaming. That needs the Dreambox version.</p>
+<h2>Record a loop</h2>
+<p>Records what's on the panel into a small file that WLED 16 can play by itself, with no new firmware. A video is recorded once through, from the start. A loop on the tree always plays the same. To change it, open it again here, move the slider, and record a new one.</p>
+<div><label class="lab" for="longest"><span>At most</span><span id="longestV">20 seconds</span></label><input type="range" id="longest" min="5" max="60" step="5" value="20"></div>
+<div class="row"><button id="tape">Record</button></div>
+<p id="tapeSay" class="soft"></p>
+<div id="taped" hidden>
+<div class="row"><button id="again" aria-pressed="false">Play it back</button></div>
+<div id="keepLoop" hidden>
+<div class="row"><input id="loop" type="text" placeholder="clock" aria-label="Name for this loop" maxlength="24" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="putLoop">Put the loop on the tree</button></div>
+<p id="putSay" class="soft" aria-live="polite"></p>
+</div>
+</div>
+<div id="safe" hidden>
+<h2>Leave it dreaming</h2>
+<p>Puts the dream itself on the controller, so it never repeats, in the colours you see now. It needs the Dreambox version of WLED. Set the memory below: 48 KB is a good size.</p>
+<div class="row"><input id="dream" type="text" placeholder="sea" aria-label="Name for this dream" maxlength="24" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="install">Put it on the tree</button></div>
+<p id="installed" class="soft" aria-live="polite"></p>
+<h2>Keep your WLED safe</h2>
+<p>This controller runs <span id="about"></span>. This page is just a file beside your settings: it doesn't change your pins, relay or presets. Save copies of both before you update WLED itself.</p>
+<div class="row"><a class="file" href="/cfg.json?download" download="wled_cfg.json">Save settings</a><a class="file" href="/presets.json?download" download="wled_presets.json">Save presets</a><a class="file" href="/">Open WLED</a></div>
+</div>
+<h2>Preview the firmware</h2>
+<p>Shows how the tree would behave with no phone: the same player, timing and fades as the Dreambox version of WLED. Each dream you preview joins the shelf.</p>
+<div class="row"><button id="preview">Preview it by itself</button></div>
+<p id="previewSay" class="soft" aria-live="polite"></p>
+<div id="solo" hidden>
+<p class="fx">Effect: Dreambox</p>
+<div><label class="lab" for="soloSpeed"><span>Speed</span></label><input type="range" id="soloSpeed" min="0" max="255" value="128"></div>
+<div><label class="lab" for="soloMix"><span>Watching to dreaming</span></label><input type="range" id="soloMix" min="0" max="255" value="0"></div>
+<div><label class="lab" for="soloDream"><span>Dream</span><span id="soloNames"></span></label><input type="range" id="soloDream" min="0" max="255" value="0"></div>
+<p id="soloSay" class="soft"></p>
+</div>
+<h2>Memory</h2>
+<div class="row"><button id="roomy" aria-pressed="true">Full, 9 MB</button><button id="tight" aria-pressed="false">Squeezed</button></div>
+<div><label class="lab" for="budget"><span>Squeezed to at most</span><span id="budgetV">48 KB</span></label><input type="range" id="budget" min="2" max="64" step="2" value="48"></div>
+<p id="size" class="soft">Dreaming from the full 9 MB.</p>
+<p class="soft">Squeezed keeps only the rows it saw most often. A copy this small could live on the WLED controller itself.</p>
+<h2>Resolution and dither</h2>
+<div class="two">
+<div id="clumpBox" hidden><label class="lab" for="clump"><span>Resolution</span><span id="clumpV"></span></label><input type="range" id="clump" min="0" max="10" value="10"></div>
+<div id="resBox"><label class="lab" for="res"><span>Resolution</span><span id="resV">64 × 40</span></label><input type="range" id="res" min="24" max="128" step="8" value="64"></div>
+<div><label class="lab" for="sh"><span>Shades</span><span id="shV">7</span></label><input type="range" id="sh" min="2" max="7" value="7"></div>
+</div>
+<fieldset id="how"><legend>Dither</legend><div class="row"><button value="none" aria-pressed="true">None</button><button value="bayer" aria-pressed="false">Bayer</button><button value="noise" aria-pressed="false">Noise</button><button value="floyd" aria-pressed="false">Floyd–Steinberg</button><button value="atkinson" aria-pressed="false">Atkinson</button><button value="golden" aria-pressed="false">Golden ratio</button><button value="string" aria-pressed="false">Along the string</button><button value="time" aria-pressed="false">Over time</button></div></fieldset>
+<fieldset id="where"><legend>Where it happens</legend><div class="row"><button value="after" aria-pressed="true">After it dreams</button><button value="before" aria-pressed="false">Before it watches</button></div></fieldset>
+<p class="soft">After: it dreams in seven shades and only the panel is dithered. Before: the video is dithered first, so the dots are all it ever sees, and it has to dream in dots. Changing the resolution makes it forget and watch again. On the tree, five lights to a pixel makes them about square.</p>
+<h2>What it does</h2>
+<p>For every pixel, it looks at the pixel itself and its neighbours, and counts what came next. When you pull the cable, it rolls weighted dice from those counts. A thermostat nudges the dice towards the brightness it remembers, because without one the fire eats the screen and dies.</p>
+<p>It also knows roughly which part of the panel each pixel is in. Tap the panel to throw in some light and see how it takes it.</p>
+<p class="soft">Fire and Sea are synthetic. Your own clip stays in this browser and isn't uploaded. Steady shots of one texture work best: flames, water, smoke, leaves. Let it watch for half a minute before you pull the cable.</p>
+</main>
+<video id="vid" muted loop playsinline style="position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none"></video>
+<!-- Compiled from Nim: web.nim, on top of dreambox.nim, dither.nim, tree.nim, palette.nim, temper.nim, seed.nim and scenes.nim. Edit those, not this. -->
+<script>
+@SCRIPT@
+</script>
+</body>
+</html>
