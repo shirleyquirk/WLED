@@ -80,7 +80,7 @@ class DreamboxUsermod : public Usermod {
     }
     const size_t cells = head[8] | head[9] << 8;
     const size_t clipBytes = head[116] | head[117] << 8 | head[118] << 16 | head[119] << 24;
-    if (head[4] != 2 || cells == 0 || cells > 4096) {
+    if (head[4] != 3 || cells == 0 || cells > 4096) {
       file.close();
       return fail("made for another version");
     }
@@ -92,7 +92,7 @@ class DreamboxUsermod : public Usermod {
       if (_dreamClip && _dreamClip.size() != clipBytes) _dreamClip.close();
     }
 
-    const size_t need = dreamNeeds(bytes, cells, _dreamClip ? cells * std::max<int>(1, head[10]) : 0);
+    const size_t need = dreamNeeds(bytes, cells, _dreamClip ? head[14] | head[15] << 8 : 0);
     if (getFreeHeapSize() < need + SPARE_HEAP || getContiguousFreeHeap() < bytes + 1000) {
       file.close();
       forget();
