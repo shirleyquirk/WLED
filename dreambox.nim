@@ -41,11 +41,11 @@ const
     base
 
   SlowestRate = 0.002           # the remembered brightness never stops learning
-  Settle = 0.2                  # how fast the dream's own brightness is tracked
+  Settle* = 0.2                 # how fast the dream's own brightness is tracked
   Tiny = 0.002                  # keeps the thermostat finite for unseen levels
 
 type
-  Shares = array[MaxLevels, float]        # one number per grey level
+  Shares* = array[MaxLevels, float]       # one number per grey level
   Context = array[Bits.len, int]          # where in `count` each context starts
   Box* = ref object
     shape: Shape
@@ -105,22 +105,27 @@ proc newBox*(shape: Shape; levels: range[2 .. MaxLevels] = MaxLevels): Box =
 func at(f: Frame; cell: int): int {.inline.} =
   if cell == Off: Edge else: f[cell].int
 
-func look(ctx: var Context; s: Shape; old, new: Frame; cell: int) =
-  ## `old` is the last frame. `new` is this one, finished only as far as this
-  ## cell, so it can see the neighbours to the left and above. The order of the
-  ## key, most useful first, is a judgement by eye, not a measurement.
+func look*(s: Shape; old, new: Frame; cell: int): int {.inline.} =
+  ## What a cell sees, packed into one key. `old` is the last frame. `new` is
+  ## this one, finished only as far as this cell, so it can see the neighbours
+  ## to the left and above. The order of the key, most useful first, is a
+  ## judgement by eye, not a measurement.
   let
     me = old[cell].int
     below = old.at(s.below[cell])
     left = new.at(s.left[cell])
     above = new.at(s.above[cell])
     right = old.at(s.right[cell])
-    key = me or below shl 3 or left shl 6 or above shl 9 or right shl 12 or
-          s.zone[cell] shl 15
-  for i, bits in Bits:
-    ctx[i] = (Base[i] + (key and (1 shl bits - 1))) * Row
+  me or below shl 3 or left shl 6 or above shl 9 or right shl 12 or s.zone[cell] shl 15
 
-func ease(shares: var Shares; tally: Shares; cells: int; rate: float) =
+func low*(key, table: int): int {.inline.} =
+  ## The part of a key that each table goes by.
+  key and (1 shl Bits[table] - 1)
+
+func find(ctx: var Context; key: int) =
+  for i in 0 ..< Bits.len: ctx[i] = (Base[i] + key.low(i)) * Row
+
+func ease*(shares: var Shares; tally: Shares; cells: int; rate: float) =
   ## Move each level's share of the lights towards this frame's.
   for v, share in shares.mpairs: share += rate * (tally[v] / cells.float - share)
 
@@ -132,7 +137,7 @@ proc learn*(box: Box; old, new: Frame) =
   for cell, level in new:
     let v = level.int
     tally[v] += 1
-    ctx.look(box.shape, old, new, cell)
+    ctx.find(look(box.shape, old, new, cell))
     for row in ctx:
       if box.count[row + v] == high(uint16):     # full: halve the lot, keep the odds
         for q in 0 ..< box.levels:
@@ -160,17 +165,16 @@ func pick(box: Box; row: int; heat: Shares; d: var Dice): int =
     left -= weight
     inc result
 
-func thermostat(box: Box): Shares =
+func thermostat*(target, now: Shares; levels: int): Shares =
   ## The dream feeds on itself, so small errors grow: without this the fire
   ## fills the panel and then dies. Favour the levels the dream is short of,
   ## and hold back those it has too many of.
-  for v in 0 ..< box.levels:
-    result[v] = (box.target[v] + Tiny) / (box.now[v] + Tiny)
+  for v in 0 ..< levels: result[v] = (target[v] + Tiny) / (now[v] + Tiny)
 
 proc dream*(box: Box; old: Frame; new: var Frame; live: Frame; mix: float;
             d: var Dice) =
   ## `mix` is the share of cells taken from the live video: 0 = cable out.
-  let heat = box.thermostat
+  let heat = thermostat(box.target, box.now, box.levels)
   var
     ctx: Context
     tally: Shares
@@ -179,8 +183,19 @@ proc dream*(box: Box; old: Frame; new: var Frame; live: Frame; mix: float;
     if mix > 0 and d.roll < mix:
       v = live[cell].int
     else:
-      ctx.look(box.shape, old, new, cell)
+      ctx.find(look(box.shape, old, new, cell))
       v = box.pick(box.recall(ctx), heat, d)
     new[cell] = v.uint8
     tally[v] += 1
   box.now.ease(tally, new.len, Settle)
+
+# --- for making a smaller copy: see seed.nim ---
+
+const Tables* = Bits.len
+
+func rows*(box: Box; table: int): int = 1 shl Bits[table]
+func remembered*(box: Box): Shares = box.target
+func weight*(box: Box; table, key, level: int): int =
+  box.count[(Base[table] + key) * Row + level].int
+func sightings*(box: Box; table, key: int): int =
+  for v in 0 ..< box.levels: result += box.weight(table, key, v)

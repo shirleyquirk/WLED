@@ -1,6 +1,6 @@
 ## The browser front end: buttons, video in, pixels out. The box itself is in dreambox.nim.
-import std/[math, sugar]
-import dreambox, dither, scenes, palette, tree, packets
+import std/[math, strutils, sugar]
+import dreambox, dither, scenes, palette, tree, packets, seed
 
 # --- the few bits of the browser it needs ---
 
@@ -153,6 +153,9 @@ var
   mixed: Inks
   lo, hi: float                 # the clip's own black and white
   box: Box
+  squeezed = false              # dream from a small copy, as the controller would
+  copy: Seed
+  copySeen = 0                  # how much the box knew when it was made
   show: Show
   ramp: Ramp
   wound = false                 # lights round a tree, or a flat panel
@@ -422,6 +425,11 @@ proc glide() =
     elif running: mixE.value = cstring($(dreaming() + 2))
   timer = every(nudge, 50)
 
+proc makeCopy() =
+  copy = box.squeeze(($$"budget").value.num * 1000)
+  copySeen = box.seen
+  ($$"size").textContent = cstring("Dreaming from " & formatFloat(copy.bytes.len / 1000, ffDecimal, 1) & " KB.")
+
 proc dreamFromStatic() =
   fromStatic = false
   mixE.value = "100"
@@ -444,7 +452,10 @@ proc tick() =
     for i, v in last: next[i] = v
   else:
     let mix = if cableOut: 0.0 else: pow(1 - dreaming() / 100, 2.5)
-    box.dream(view, next, last, mix, dice)
+    if squeezed:
+      if copySeen == 0 or box.seen > copySeen + copySeen div 4: makeCopy()
+      copy.dream(shape, view, next, last, mix, dice)
+    else: box.dream(view, next, last, mix, dice)
   swap(view, next)
   held = paint(outC, outI, view, if running: 0.55 else: 1.0)
   broadcast held
@@ -488,6 +499,7 @@ proc cable() =
 
 proc start() =                                      # forget everything, watch again
   box = newBox(shape, if where == Before: shades else: MaxLevels)
+  copySeen = 0
   primed = false
   warming = source != FromVideo
   ramp = case source
@@ -751,6 +763,17 @@ if served():                                        # who gave us this page?
   if not sending: handBack()
   ($$"send").pressed(sending)
   ($$"air").textContent = if sending: "Connecting." else: "Not sending.")
+for tight in [false, true]:
+  capture tight:
+    ($$(if tight: cstring"tight" else: "roomy")).on("click", proc(e: Ev) =
+      squeezed = tight
+      ($$"tight").pressed(squeezed)
+      ($$"roomy").pressed(not squeezed)
+      copySeen = 0
+      ($$"size").textContent = "Dreaming from the full 9 MB."
+      if squeezed and not warming: makeCopy())
+($$"budget").on("input", proc(e: Ev) = ($$"budgetV").textContent = cstring($($$"budget").value & " KB"))
+($$"budget").on("change", proc(e: Ev) = (if squeezed and not warming: makeCopy()))
 onLeave(proc() = (if sending and not hidden(): handBack()))
 onHide(proc() = (if sending and hidden(): handBack()))
 onResize(dots)

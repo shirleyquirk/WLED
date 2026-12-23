@@ -97,6 +97,11 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <p>This controller runs <span id="about"></span>. This page is just a file beside your settings: it doesn't change your pins, relay or presets. Save copies of both before you update WLED itself.</p>
 <div class="row"><a class="file" href="/cfg.json?download" download="wled_cfg.json">Save settings</a><a class="file" href="/presets.json?download" download="wled_presets.json">Save presets</a><a class="file" href="/">Open WLED</a></div>
 </div>
+<h2>Memory</h2>
+<div class="row"><button id="roomy" aria-pressed="true">Full, 9 MB</button><button id="tight" aria-pressed="false">Squeezed</button></div>
+<div><label class="lab" for="budget"><span>Squeezed to at most</span><span id="budgetV">48 KB</span></label><input type="range" id="budget" min="2" max="64" step="2" value="48"></div>
+<p id="size" class="soft">Dreaming from the full 9 MB.</p>
+<p class="soft">Squeezed keeps only the rows it saw most often. A copy this small could live on the WLED controller itself.</p>
 <h2>Resolution and dither</h2>
 <div class="two">
 <div><label class="lab" for="res"><span>Resolution</span><span id="resV">64 × 40</span></label><input type="range" id="res" min="24" max="128" step="8" value="64"></div>
@@ -111,7 +116,7 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <p class="soft">Fire and Sea are synthetic. Your own clip stays in this browser and isn't uploaded. Steady shots of one texture work best: flames, water, smoke, leaves. Let it watch for half a minute before you pull the cable.</p>
 </main>
 <video id="vid" muted loop playsinline style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"></video>
-<!-- Compiled from Nim: web.nim, on top of dreambox.nim, dither.nim, tree.nim, palette.nim, temper.nim and scenes.nim. Edit those, not this. -->
+<!-- Compiled from Nim: web.nim, on top of dreambox.nim, dither.nim, tree.nim, palette.nim, temper.nim, seed.nim and scenes.nim. Edit those, not this. -->
 <script>
 @SCRIPT@
 </script>

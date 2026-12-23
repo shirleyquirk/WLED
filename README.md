@@ -51,7 +51,8 @@ and JavaScript builds dream identical frames.
 | `terminal.nim`, `web.nim`, `page.html` | The two front ends |
 | `packets.nim` | The three ways WLED takes pixels |
 | `wled.nim`, `serve.nim` | Finding WLED controllers, and the bridge from the page to them |
-| `same.nim` | Prints 16 checksums. A port that prints the same 16 is right. |
+| `seed.nim` | A dream squeezed from 9 MB to a few tens of KB, for a microcontroller |
+| `same.nim` | Prints 32 checksums. A port that prints the same 32 is right. |
 
 ## Known gaps
 
@@ -60,5 +61,4 @@ and JavaScript builds dream identical frames.
   at high resolution.
 - Auto-contrast and colour learning for video clips live in `web.nim`. They
   need to move out before a hardware port.
-- One box can run only one dream at a time.
 - For hardware, the dice and the thermostat need a fixed-point format.

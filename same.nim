@@ -1,6 +1,6 @@
 ## Does every target dream the same dream? Compare the output of
 ##   nim c -r same.nim    and    nim js -d:nodejs -r same.nim
-import dreambox, dither, tree
+import dreambox, dither, seed, tree
 
 var d = initDice(1234)
 
@@ -24,6 +24,14 @@ proc check(name: string; shape: Shape; across: int; how: Dither) =
     swap(a, b)
     for v in a: hash = (hash * 31 + v.int) mod 1_000_003
   echo name, " ", how, " ", hash
+  var small = box.squeeze(20_000)
+  hash = small.bytes.len
+  for v in small.bytes: hash = (hash * 31 + v.int) mod 1_000_003
+  for _ in 0 ..< 100:
+    small.dream(shape, a, b, c, 0.01, d)
+    swap(a, b)
+    for v in a: hash = (hash * 31 + v.int) mod 1_000_003
+  echo name, " ", how, " squeezed ", hash
 
 for how in Dither: check("panel", panel(48, 30), 48, how)
 for how in Dither: check("tree", initTree(900, 15, 11.5, 1.6, 0).shape, 30, how)
