@@ -5,7 +5,7 @@
 Starts each long thing the page does, then presses each other control in the
 middle of it. Afterwards the page must have no errors, no dead buttons, and
 still be drawing. Then a controller that is full, deaf or lying, and a queue."""
-import glob
+import base64
 import json
 import os
 import re
@@ -20,8 +20,8 @@ CLOCK, TAKEDOWN, BALL = (os.path.join(HERE, "clips", c) for c in ("clock.mp4", "
 SET = "([id, v]) => {const e = document.getElementById(id); e.value = v; for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, {bubbles: true}))}"
 
 PRESS = ["fire", "sea", "play", "noise", "flat", "wound", "negative", "faithful", "tape", "again", "keepOn", "preview",
-         "tight", "roomy", "send", "blink", "byCamera", "bySliders", "line", "own", "another", "soft", "hard", "asGrid", "asTree", "over", "round", "#how [value=floyd]"]
-SLIDE = {"mix": "50", "clump": "5", "off0a": "90", "budget": "20", "grid": "16", "blur": "30", "zoom": "150", "sh": "3"}
+         "tight", "roomy", "send", "blink", "byCamera", "bySliders", "line", "own", "another", "soft", "hard", "asGrid", "asTree", "over", "round", "#edge [value=tile]", "#edge [value=nothing]", "#how [value=floyd]"]
+SLIDE = {"mix": "50", "clump": "5", "off0a": "90", "budget": "20", "grid": "16", "blur": "30", "zoom": "150", "stretch": "60", "sh": "3"}
 
 failed = False
 
@@ -101,6 +101,41 @@ with sync_playwright() as play:
     page.wait_for_timeout(200)
     say(page.evaluate(seen) >= before, "laying the picture differently forgets nothing")
     page.close()
+
+    # A picture keeps its shape, and can be moved and sized by hand.
+    context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+    page = context.new_page()
+    page.route("https://**", lambda r: r.abort())
+    page.goto(Wled(sys.argv[1]).url)
+    page.wait_for_selector("#wound[aria-pressed=true]")
+    png = page.evaluate("(() => {const c = document.createElement('canvas'); c.width = 300; c.height = 600; const x = c.getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 150, 600); x.fillStyle = 'blue'; x.fillRect(150, 0, 150, 600); return c.toDataURL().split(',')[1]})()")
+    page.set_input_files("#file", {"name": "tall.png", "mimeType": "image/png", "buffer": base64.b64decode(png)})
+    page.click("#asGrid")
+    page.wait_for_timeout(1200)
+    shape = page.evaluate("['--w', '--h'].map(n => +document.getElementById('panel').style.getPropertyValue(n))")
+    say(shape == [16, 32] and "your picture" in text(page, "say"), f"a tall picture is {shape} dots: {text(page, 'say')}")
+    lit = """how => {document.querySelector(`#edge [value=${how}]`).click(); return new Promise(done => setTimeout(() => {
+        const o = document.getElementById('out'), d = o.getContext('2d').getImageData(0, 0, o.width, o.height).data;
+        const at = x => {const i = 4 * (o.width * (o.height >> 1) + x); return d[i] > 120 ? 'red' : d[i + 2] > 120 ? 'blue' : 'dark'};
+        done([at(4), at(o.width - 5)])}, 1200))}"""
+    page.evaluate(SET, ["zoom", "90"])
+    ends = {how: page.evaluate(lit, how) for how in ("mirror", "tile", "nothing")}
+    say(ends["nothing"] == ["dark", "dark"] and ends["tile"][0] != ends["mirror"][0], f"past its edge: {ends}")
+    cdp, box = context.new_cdp_session(page), page.locator("#out").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    touch = lambda kind, *at: cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": a, "y": b, "id": i} for i, (a, b) in enumerate(at)]})
+    where = lambda: [int(page.input_value("#" + i)) for i in ("right", "down", "zoom")]
+    start_ = where()
+    touch("touchStart", (x, y))
+    for k in range(8): touch("touchMove", (x + 4 * k, y + 3 * k))
+    touch("touchEnd")
+    moved = where()
+    touch("touchStart", (x - 30, y))
+    touch("touchStart", (x - 30, y), (x + 30, y))
+    for k in range(8): touch("touchMove", (x - 30 - 3 * k, y), (x + 30 + 3 * k, y))
+    touch("touchEnd")
+    say(moved[0] < start_[0] and moved[1] < start_[1] and moved[2] == start_[2] > where()[2], f"dragged from {start_} to {moved}, pinched to {where()}")
+    context.close()
 
     # Controllers that misbehave.
     FETCH = "const real = window.fetch; window.fetch = (u, o) => {%s; return real(u, o)}"
