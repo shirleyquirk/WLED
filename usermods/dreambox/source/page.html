@@ -13,6 +13,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,syste
 main{max-width:920px;margin:0 auto;padding:20px 16px 48px}
 html{scroll-padding-top:calc(50vh + 20px)}h1{font-size:32px;line-height:1.05;font-weight:800;margin:0 0 6px}p{margin:0 0 12px;max-width:66ch}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+main>[inert]{opacity:.4}#busy{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0}#busy[hidden]{display:none}
 .stick{position:sticky;top:0;z-index:2;background:var(--bg);margin:0 -16px;padding:8px 16px}
 .panel{position:relative;max-width:calc(50vh*1.6);margin:0 auto;background:#000;border:8px solid var(--deep);border-radius:6px;touch-action:manipulation;cursor:crosshair}
 canvas{display:block;width:100%;aspect-ratio:64/40;image-rendering:pixelated}
