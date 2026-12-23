@@ -53,11 +53,11 @@ lights is caught. That's what the sliders are for.
 - An iPhone loads nothing of a video but its size until it's told to play.
 - In Low Power Mode it won't play one without a tap. `play()` says
   `NotAllowedError`: show that, never swallow it.
-- **Unsolved:** on the first iPhone a picked clip sat at "Waiting for the video" in
-  build 20, in Low Power Mode or not. The same page plays the same clips in WebKit
-  on Linux, so it's the phone's handling, not our logic. Build 25 puts the player on
-  screen, reads the file into memory first, and after 3 seconds shows a play button
-  and what state it's stuck in.
+- **Unsolved:** on 23 December the first iPhone began sticking at "Waiting for the
+  video", in Low Power Mode or not. Three older builds that had worked stuck too,
+  so it's the phone or the clip, not a change of ours. The same page plays the same
+  clips in WebKit on Linux. Since build 24 it shows the player, with a play button
+  and what state it's stuck in, after 3 seconds.
 - A page served by the controller is http, so it can't use the camera, or decode
   GIFs with `ImageDecoder`. Hence filming with the camera app, and `giffile.nim`.
 
