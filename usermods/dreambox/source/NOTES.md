@@ -66,6 +66,9 @@ lights is caught. That's what the sliders are for.
   answer gave 5 frames a second at 80 ms an answer; three pieces on their way at
   once gives 15. `test/page/test_send.py` measures it. The page shows the delay
   when it's long. WLED lets its Wi-Fi sleep unless told not to, which adds some.
+- Changing how the picture is laid on the tree makes it watch again. That used to
+  halve the frame rate on a slow phone until it was done, which looked like the
+  layout's fault. Learning now takes only the time that drawing leaves.
 - A page served by the controller is http, so it can't use the camera, or decode
   GIFs with `ImageDecoder`. Hence filming with the camera app, and `giffile.nim`.
 

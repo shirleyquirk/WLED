@@ -96,6 +96,7 @@ var
   onStage = 0                   # how many of them made it
   holds = 0                     # reasons for the controls to wait
   noticeEnds = 0.0
+  drawing = 0.0                 # ms a frame takes, watching aside
   jobSince = 0.0
   jobNews: seq[string]
   imageFx, dreamFx = -1         # the controller's effects that can play these
@@ -559,12 +560,14 @@ proc tick() =
     if warming:
       let
         goal = clamp(1200 * 2560 div shape.len, 500, 2000)
+        spare = clamp(32 - drawing, 4, 28)          # or a slow phone sends half as many frames
         t = clock()
-      while box.seen < goal and clock() - t < 28: watch()
+      while box.seen < goal and clock() - t < spare: watch()
       if box.seen >= goal:
         warming = false
         if fromStatic: dreamFromStatic()
         elif not touched: glide()
+  let began = clock()
   if warming or dreaming() == 0 or box.seen == 0:
     for i, v in last: next[i] = v
   else:
@@ -578,6 +581,7 @@ proc tick() =
   broadcast held
   if not cableOut: paint(srcC, srcI, last)
   tell()
+  drawing += 0.1 * (clock() - began - drawing)
 
 # --- recording a loop ---
 
