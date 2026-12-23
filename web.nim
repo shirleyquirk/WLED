@@ -79,8 +79,8 @@ proc open(heard: proc()): Socket {.importjs: """
   (heard => {const s = new WebSocket('ws://' + location.host + '/ws'); s.onmessage = e => {if (e.data === 'pong') heard()}; return s})(#)""".}
 proc send(s: Socket, m: Message) {.importjs: "#.send(#)".}
 proc send(s: Socket, b: cstring) {.importjs: "#.send(#)".}
-proc install(name: cstring, file: Raw, effect, missing, success: cstring, done: proc(news: cstring)) {.importjs: """
-  (async (name, file, effect, missing, success, done) => {
+proc install(name: cstring, file: Raw, effect: cstring, group: int, missing, success: cstring, done: proc(news: cstring)) {.importjs: """
+  (async (name, file, effect, grp, missing, success, done) => {
     const rest = ms => new Promise(r => setTimeout(r, ms));
     const state = s => fetch('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(s)});
     try {
@@ -96,7 +96,7 @@ proc install(name: cstring, file: Raw, effect, missing, success: cstring, done: 
       if (there && there.size !== file.length) return done('Only part of ' + name + ' arrived. The controller may be full: delete something at /edit.');
       if (fx < 0) return done(missing);
       await rest(500);
-      await state({on: true, seg: {id: 0, frz: false, fx, sx: 128, ix: 0, n: effect === 'Image' ? name : name.split('.')[0]}});
+      await state({on: true, seg: {id: 0, frz: false, grp, fx, sx: 128, ix: 0, n: effect === 'Image' ? name : name.split('.')[0]}});
       done(success);
     } catch (e) { done('That did not get through: ' + e.message); }
   })(@)""".}
@@ -143,6 +143,7 @@ const
   Lights = 900
   StringLength = 15.0             # metres
   TreeHeight = 1.0
+  Clumps = [20, 15, 12, 10, 9, 6, 5, 4, 3, 2, 1]    # what divides them evenly
   (ViewW, ViewH) = (640, 400)     # how big it's drawn
 
 type Route = enum
@@ -200,7 +201,9 @@ var
   show: Show
   ramp: Ramp
   wound = false                 # lights round a tree, or a flat panel
-  fir: Tree
+  bulbs: Tree                   # the string, light by light
+  clump = 1                     # neighbouring lights that act as one pixel
+  fir: Tree                     # the same string, pixel by pixel
   mapping = Mapping(above: true, zoom: 1)
   spin = 0.0                    # turns a minute
   fromAbove = true              # which way the preview looks
@@ -314,8 +317,14 @@ proc shadesOf(s: int): Ramp =
 proc guide(): seq[Colour] =
   ## White down the front, dim red down the back: straight if the tree is right.
   for i in 0 ..< Lights:
-    let facing = cos(fir.place(i).angle)
+    let facing = cos(bulbs.place(i).angle)
     result.add(if facing > 0.96: [255.0, 255, 255] elif facing < -0.96: [150.0, 0, 0] else: [0.0, 0, 0])
+
+proc spread(lit: seq[Colour]): seq[Colour] =
+  ## From one colour a pixel to one a light.
+  if not wound or clump == 1: return lit
+  for colour in lit:
+    for _ in 1 .. clump: result.add colour
 
 proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
   if not wound:
@@ -350,7 +359,7 @@ proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardab
     if ease > 0:
       for j in 0 .. 2: glow[i][j] += ease * (lit[i][j] - glow[i][j])
       lit[i] = glow[i]
-  if lining and wound and ease > 0: lit = guide()
+  lit = if lining and wound and ease > 0: guide() else: lit.spread
   c.plot(img, lit)
   lit
 
@@ -374,7 +383,7 @@ proc toBridge(lit: seq[Colour]) =
   post(($$"to").value, lit.bytes.raw) do (trouble: cstring):
     busy = false
     if sending:
-      if trouble == "": air "Sending " & $shape.len & " lights."
+      if trouble == "": air "Sending " & $lit.len & " lights."
       else: air "Can't reach it: " & $trouble
 
 proc sendNext() =
@@ -414,7 +423,7 @@ proc landed() =
   let since = clock() - countedAt
   if since > 1000 and sending:
     let rate = $int(1000 * sent.float / since + 0.5) & " frames a second"
-    air "Sending " & $shape.len & " lights, " & rate &
+    air "Sending " & $held.len & " lights, " & rate &
         (if route == Text: ". WLED 16 would be faster." else: ".")
     sent = 0
     countedAt = clock()
@@ -549,7 +558,7 @@ proc cut() =
   for i in 0 ..< tape.len:                          # rounding must not add up
     let ends = if i + 1 < tape.len: tapeAt[i + 1] else: tapeAt[i] + 40
     delays.add max(2, int(ends / 10 + 0.5) - int(tapeAt[i] / 10 + 0.5))
-  let (w, h) = if wound: sides(shape.len) else: (picture.w, picture.h)
+  let (w, h) = if wound: sides(Lights) else: (picture.w, picture.h)
   for step in 1 .. 4:
     let (frames, holds) = tape.thin(delays, step)
     loop = initLoop(frames, holds, w, h)
@@ -669,11 +678,13 @@ proc dots() = panelE.toggle("bare", wound or outE.clientWidth / outE.width < 4)
 
 proc measure() =
   ## Read the sliders and work out where every light is.
-  fir = initTree(Lights, StringLength, ($$"turns").value.num / 10,
-                 ($$"taper").value.num / 10, ($$"twist").value.num / 360)
+  let (turns, taper, twist) = (($$"turns").value.num / 10, ($$"taper").value.num / 10,
+                               ($$"twist").value.num / 360)
+  bulbs = initTree(Lights, StringLength, turns, taper, twist)
+  fir = if clump == 1: bulbs else: initTree(Lights div clump, StringLength, turns, taper, twist)
   spots = @[]
   for i in 0 ..< Lights:
-    let (angle, down, radius) = fir.place(i)
+    let (angle, down, radius) = bulbs.place(i)
     if fromAbove:
       let r = 185 * radius / (fir.width / 2)
       spots.add Spot(x: ViewW / 2 + r * sin(angle), y: ViewH / 2 + r * cos(angle), front: true)
@@ -740,7 +751,8 @@ proc layout() =                                     # after a change of size or 
   srcI = srcC.image(outE.width, outE.height)
   panelE.setVar("--w", w)
   panelE.setVar("--h", h)
-  resE.enable(not wound)
+  ($$"resBox").hidden = wound
+  ($$"clumpBox").hidden = not wound
   dots()
 
 proc run(yes: bool) =
@@ -763,8 +775,10 @@ proc choose(s: Source) =
 
 proc label() =
   ($$"resV").textContent = cstring(
-    if wound: $Lights & " lights"
-    else: $resE.value & " × " & $(resE.value.num * 5 div 8))
+    $resE.value & " × " & $(resE.value.num * 5 div 8))
+  let size = Clumps[($$"clump").value.num]
+  ($$"clumpV").textContent = cstring($(Lights div size) & " pixels" &
+    (if size > 1: ", " & $size & " lights each" else: ""))
   ($$"shV").textContent = shadesE.value
 
 proc press(group: El, value: cstring) =
@@ -807,11 +821,23 @@ panelE.on("pointerdown", proc(e: Ev) =              # throw in some light
     y = (e.clientY - r.top) / r.height * outE.height.float
     near = outE.width / 16
   for i in 0 ..< shape.len:
-    let (cx, cy) = if wound: (spots[i].x, spots[i].y) else: (shape.x[i].float, shape.y[i].float)
-    if hypot(cx - x, cy - y) <= near and (not wound or spots[i].front):
+    let
+      bulb = i * clump + clump div 2                # the middle one
+      (cx, cy) = if wound: (spots[bulb].x, spots[bulb].y) else: (shape.x[i].float, shape.y[i].float)
+    if hypot(cx - x, cy - y) <= near and (not wound or spots[bulb].front):
       view[i] = uint8(box.levels - 1)
   redraw())
 resE.on("input", proc(e: Ev) = label())
+let saved = kept("clump")
+if saved != "": ($$"clump").value = saved
+clump = Clumps[($$"clump").value.num]
+($$"clump").on("input", proc(e: Ev) = label())
+($$"clump").on("change", proc(e: Ev) =
+  keep("clump", ($$"clump").value)
+  clump = Clumps[($$"clump").value.num]
+  layout()
+  start()
+  redraw())
 resE.on("change", proc(e: Ev) = (layout(); start(); redraw()))
 shadesE.on("input", proc(e: Ev) =
   shades = shadesE.value.num
@@ -948,9 +974,10 @@ proc stopSending() =
   makeCopy()
   stopSending()
   ($$"installed").textContent = "Uploading."
-  install(cstring(name & ".drm"), copy.raw, "Dreambox",
+  install(cstring(name & ".drm"), copy.raw, "Dreambox", clump,
           cstring(name & ".drm is on the controller, but this WLED has no Dreambox effect yet."),
-          cstring("The tree is dreaming " & name & " by itself. You can close this page.")) do (news: cstring):
+          cstring("The tree is dreaming " & name & " by itself. You can close this page." &
+            (if clump > 1: " WLED's grouping is now " & $clump & ", so set it back to 1 for other effects." else: ""))) do (news: cstring):
     ($$"installed").textContent = news)
 ($$"tape").on("click", proc(e: Ev) =
   if taping:
@@ -980,7 +1007,7 @@ proc stopSending() =
     return
   stopSending()
   ($$"putSay").textContent = "Uploading."
-  install(cstring(name & ".gif"), loopFile.raw, "Image",
+  install(cstring(name & ".gif"), loopFile.raw, "Image", 1,
           "The file is on the controller, but this WLED has no Image effect to play it.",
           cstring("The tree is playing " & name & " by itself. You can close this page. To keep it after a power cut, save it as a preset in WLED.")) do (news: cstring):
     ($$"putSay").textContent = news)
@@ -999,6 +1026,7 @@ onLeave(proc() = (if sending and not hidden(): handBack()))
 onHide(proc() = (if sending and hidden(): handBack()))
 onResize(dots)
 
+label()
 layout()
 choose(FromFire)
 run(running)
@@ -1044,8 +1072,8 @@ proc firmware() =
         a = dream.file.colour(soloLast[i].int, j).float
         b = dream.file.colour(soloNext[i].int, j).float
       lit[i][j] = a + (b - a) * along
-  outC.plot(outI, lit)
-  held = lit
+  held = lit.spread
+  outC.plot(outI, held)
   broadcast held
 
 proc preview(yes: bool) =
