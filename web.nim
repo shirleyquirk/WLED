@@ -32,6 +32,8 @@ type
 proc `$$`(id: cstring): El {.importjs: "document.getElementById(#)".}
 proc all(e: El, css: cstring): seq[El] {.importjs: "Array.from(#.querySelectorAll(#))".}
 proc on(e: El, name: cstring, f: proc(e: Ev)) {.importjs: "#.addEventListener(#, #)".}
+proc close(s: Socket) {.importjs: "#.close()".}
+proc onHide(f: proc()) {.importjs: "document.addEventListener('visibilitychange', #)".}
 proc onLeave(f: proc()) {.importjs: "addEventListener('pagehide', #)".}
 proc onResize(f: proc()) {.importjs: "addEventListener('resize', #)".}
 proc click(e: El) {.importjs: "#.click()".}
@@ -68,7 +70,7 @@ proc post(to: cstring, b: Raw, done: proc(trouble: cstring)) {.importjs: """
     .then(async r => done(r.ok ? '' : await r.text()), () => done('The bridge has stopped.')))(#, #, #)""".}
 proc tellWled(json: cstring, done: proc(trouble: cstring)) {.importjs: """
   ((json, done) => fetch('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: json, keepalive: true, signal: AbortSignal.timeout ? AbortSignal.timeout(3000) : undefined})
+      body: json, keepalive: true, signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined})
     .then(r => done(r.ok ? '' : 'error ' + r.status), () => done('no answer')))(#, #)""".}
 proc probe(done: proc(version: float, arch, about: cstring)) {.importjs: """
   (done => fetch('/json/info').then(r => r.json())
@@ -170,6 +172,8 @@ var
   link: Socket
   queue: seq[Message]           # what's left of the frame being sent
   waiting = false               # for WLED to answer
+  leaving = false               # hand the lights back once it has
+  failures = 0                  # in a row
   sentAt, countedAt = 0.0
   sent = 0                      # frames since `countedAt`
   sending, busy = false         # broadcasting, and a frame still on its way
@@ -319,9 +323,29 @@ proc sendNext() =
   queue.delete(0)
   sentAt = clock()
 
+proc handBack() =
+  ## Let WLED go back to its own effects, and let go of the connection. A
+  ## phone puts hidden pages to sleep, and a controller still talking to a
+  ## sleeping page runs out of memory.
+  queue = @[]
+  if not link.isNil:
+    link.close()
+    link = nil
+  if route == Text:
+    if waiting: leaving = true                      # one thing at a time
+    else:
+      leaving = false
+      tellWled(cstring(jsonDone), proc(trouble: cstring) = discard)
+  else: waiting = false
+
 proc landed() =
   ## A whole frame has arrived. Count it, and say how it's going.
   waiting = false
+  failures = 0
+  sentAt = clock()
+  if leaving:
+    handBack()
+    return
   inc sent
   let since = clock() - countedAt
   if since > 1000 and sending:
@@ -336,13 +360,23 @@ proc answered() =
   if queue.len > 0: sendNext() else: landed()
 
 proc toOld(lit: seq[Colour]) =
-  if waiting: return                                # late frames are dropped, not queued
+  # Late frames are dropped, not queued. A short rest after each one leaves the
+  # controller time for everything else, and trouble means a much longer rest.
+  let rest = if failures > 0: 3000.0 else: 40.0
+  if waiting or clock() - sentAt < rest: return
   waiting = true
   tellWled(cstring(json(lit.bytes))) do (trouble: cstring):
     if trouble == "": landed()
     else:
       waiting = false
-      if sending: air "WLED didn't take that: " & $trouble
+      leaving = false
+      sentAt = clock()
+      inc failures
+      if failures >= 5:
+        sending = false
+        ($$"send").pressed(false)
+        air "Stopped: WLED isn't answering (" & $trouble & "). Give it a minute, or restart it."
+      elif sending: air "No luck (" & $trouble & "). Trying again shortly."
 
 proc toHost(lit: seq[Colour]) =
   let since = clock() - sentAt
@@ -361,13 +395,8 @@ proc toHost(lit: seq[Colour]) =
   for packet in ddp(lit.bytes, small): queue.add packet.raw.message
   sendNext()
 
-proc handBack() =
-  ## Let WLED go back to its own effects. WLED 16 does that by itself.
-  queue = @[]
-  if route == Text: tellWled(cstring(jsonDone), proc(trouble: cstring) = discard)
-
 proc broadcast(lit: seq[Colour]) =
-  if not sending: return
+  if not sending or hidden(): return
   case route
   of Nowhere: discard
   of Bridge: toBridge(lit)
@@ -722,7 +751,8 @@ if served():                                        # who gave us this page?
   if not sending: handBack()
   ($$"send").pressed(sending)
   ($$"air").textContent = if sending: "Connecting." else: "Not sending.")
-onLeave(proc() = (if sending: handBack()))
+onLeave(proc() = (if sending and not hidden(): handBack()))
+onHide(proc() = (if sending and hidden(): handBack()))
 onResize(dots)
 
 layout()
