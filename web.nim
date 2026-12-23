@@ -1,5 +1,5 @@
 ## The browser front end: buttons, video in, pixels out. The box itself is in dreambox.nim.
-import std/[math, strutils, sugar]
+import std/[algorithm, math, strutils, sugar]
 import dreambox, dither, scenes, palette, tree, packets, player, seed
 
 # --- the few bits of the browser it needs ---
@@ -144,6 +144,10 @@ type Route = enum
   Pixels                          # living on WLED 16 or later
   Text                            # living on an older WLED
 
+type Dream = object               # a dream file and its name
+  name: string
+  file: Bytes
+
 type Spot = object                # a light as seen from the front
   x, y: float
   front: bool
@@ -172,6 +176,12 @@ var
   squeezed = false              # dream from a small copy, as the controller would
   copy: Bytes                   # a dream file, as the controller would have it
   copyPlayer: Player
+  shelf: seq[Dream]             # dream files, as they'd be on the controller
+  previewing = false            # behaving as the firmware does, with no phone
+  solo: Player
+  soloName = ""
+  soloLast, soloNext: Frame
+  steppedAt = 0.0
   copySeen = 0                  # how much the box knew when it was made
   show: Show
   ramp: Ramp
@@ -459,6 +469,8 @@ proc glide() =
     elif running: mixE.value = cstring($(dreaming() + 2))
   timer = every(nudge, 50)
 
+proc preview(yes: bool)
+
 proc makeCopy() =
   ## Pack the dream into a file, colours and all, and play it from there.
   var colours: array[MaxLevels, array[3, uint8]]
@@ -540,6 +552,7 @@ proc cable() =
     if dreaming() == 100 or not running: vid.pause() else: vid.play()
 
 proc start() =                                      # forget everything, watch again
+  if previewing: preview(false)
   box = newBox(shape, if where == Before: shades else: MaxLevels)
   copySeen = 0
   primed = false
@@ -622,6 +635,7 @@ proc layout() =                                     # after a change of size or 
   next = last
   shown = last
   debt = @[]
+  shelf = @[]                                       # made for the old shape
   glow = newSeq[Colour](shape.len)
   real = glow
   grab.width = w
@@ -855,7 +869,79 @@ layout()
 choose(FromFire)
 run(running)
 tick()
+proc shelve(name: string) =
+  ## Keep the current dream, replacing any with the same name.
+  makeCopy()
+  for d in shelf.mitems:
+    if d.name == name:
+      d.file = copy
+      return
+  shelf.add Dream(name: name, file: copy)
+  shelf.sort(proc(a, b: Dream): int = cmp(a.name, b.name))
+
+proc firmware() =
+  ## One frame, by the same rules as usermods/dreambox/dreambox.cpp in the WLED
+  ## fork: which dream, how fast, and how it fades from one frame to the next.
+  let dream = shelf[($$"soloDream").value.num * shelf.len div 256]
+  if dream.name != soloName:
+    solo.dice = initDice(seed())
+    discard solo.open(dream.file)
+    soloName = dream.name
+    soloLast = newSeq[uint8](solo.cells)
+    soloNext = soloLast
+    solo.noise(soloLast)
+    solo.dream(dream.file, soloLast, soloNext, soloLast, 0)
+    steppedAt = clock()
+    ($$"soloSay").textContent = cstring("Info page: Dreambox " & dream.name & ".drm (" &
+      $(dream.file.len div 1000) & " KB)")
+  let
+    pace = pow(4.0, float(($$"soloSpeed").value.num - 128) / 128)
+    wait = 1000 / (max(1, dream.file.fps).float * pace)
+  var along = (clock() - steppedAt) / wait
+  if along >= 1:
+    swap(soloLast, soloNext)
+    solo.dream(dream.file, soloLast, soloNext, soloLast, 0)
+    steppedAt = clock()
+    along = 0
+  var lit = newSeq[Colour](solo.cells)
+  for i in 0 ..< solo.cells:
+    for j in 0 .. 2:
+      let
+        a = dream.file.colour(soloLast[i].int, j).float
+        b = dream.file.colour(soloNext[i].int, j).float
+      lit[i][j] = a + (b - a) * along
+  outC.plot(outI, lit)
+  held = lit
+  broadcast held
+
+proc preview(yes: bool) =
+  previewing = yes
+  soloName = ""
+  ($$"solo").hidden = not yes
+  ($$"preview").textContent = if yes: "Back to the page" else: "Preview it by itself"
+
 proc frame() =
+  if previewing:
+    return
   if running and not hidden(): tick()
   else: broadcast held                              # or WLED would give up on us
 discard every(frame, 40)
+discard every(proc() = (if previewing and not hidden(): firmware()), 24)    # WLED's own pace: 42 a second
+($$"preview").on("click", proc(e: Ev) =
+  if previewing:
+    preview(false)
+    return
+  if warming or box.seen < 100:
+    ($$"previewSay").textContent = "Let it watch for a moment first."
+    return
+  ($$"previewSay").textContent = ""
+  shelve(case source
+    of FromFire: "fire"
+    of FromSea: "sea"
+    of FromVideo: "clip")
+  for i, d in shelf:                                # point the slider at the new one
+    if d.file == copy: ($$"soloDream").value = cstring($((i * 256 + 128) div shelf.len))
+  var names: seq[string]
+  for d in shelf: names.add d.name
+  ($$"soloNames").textContent = cstring(names.join(", "))
+  preview(true))

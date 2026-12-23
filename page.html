@@ -29,6 +29,7 @@ a.file{text-decoration:none}
 fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;margin:0 0 6px;display:flex;justify-content:space-between;width:100%}fieldset .row{margin:0}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:4px 28px}
 [hidden]{display:none!important}input[type=text]{flex:1 1 180px;font:16px Overpass,system-ui,sans-serif;min-height:44px;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:var(--deep);color:var(--ink)}.tick{display:flex;gap:10px;align-items:center;min-height:44px}.tick input{width:22px;height:22px;flex:none;accent-color:var(--hot)}
+#solo{background:var(--deep);border:1px solid var(--line);border-radius:8px;padding:14px 16px}.fx{font-weight:800;font-size:18px}#solo p:last-child{margin:0}
 #paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}#paths button{padding:6px 6px 8px}#paths i{display:block;height:34px;border-radius:3px;margin-bottom:6px}input:disabled{opacity:.35}
 #inks{display:flex;height:44px;border-radius:6px;overflow:hidden;border:1px solid var(--line)}#inks i{flex:1}#inks .off{display:none}
 .soft{color:var(--soft)}h2{font-size:21px;margin:28px 0 6px}
@@ -101,6 +102,16 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <h2>Keep your WLED safe</h2>
 <p>This controller runs <span id="about"></span>. This page is just a file beside your settings: it doesn't change your pins, relay or presets. Save copies of both before you update WLED itself.</p>
 <div class="row"><a class="file" href="/cfg.json?download" download="wled_cfg.json">Save settings</a><a class="file" href="/presets.json?download" download="wled_presets.json">Save presets</a><a class="file" href="/">Open WLED</a></div>
+</div>
+<h2>Preview the firmware</h2>
+<p>Shows how the tree would behave with no phone: the same player, timing and fades as the Dreambox version of WLED. Each dream you preview joins the shelf.</p>
+<div class="row"><button id="preview">Preview it by itself</button></div>
+<p id="previewSay" class="soft" aria-live="polite"></p>
+<div id="solo" hidden>
+<p class="fx">Effect: Dreambox</p>
+<div><label class="lab" for="soloSpeed"><span>Speed</span></label><input type="range" id="soloSpeed" min="0" max="255" value="128"></div>
+<div><label class="lab" for="soloDream"><span>Dream</span><span id="soloNames"></span></label><input type="range" id="soloDream" min="0" max="255" value="0"></div>
+<p id="soloSay" class="soft"></p>
 </div>
 <h2>Memory</h2>
 <div class="row"><button id="roomy" aria-pressed="true">Full, 9 MB</button><button id="tight" aria-pressed="false">Squeezed</button></div>
