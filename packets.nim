@@ -22,37 +22,31 @@ func ddp*(rgb: Bytes; small: bool): seq[Bytes] =
                  uint8(at shr 24), uint8(at shr 16 and 255), uint8(at shr 8 and 255), uint8(at and 255),
                  uint8(data.len shr 8), uint8(data.len and 255)] & data
 
-func json*(rgb: Bytes; last: var Bytes; refresh: int; small: bool): seq[string] =
-  ## WebSocket, before WLED 16: slow, so send only the lights that have changed
-  ## enough to notice. `last` is what WLED has now. One in 24 is sent anyway,
-  ## a different set for each `refresh`, in case something else changed it.
-  const near = 3
-  let most = if small: 480 else: 1320            # bytes that fit in one network packet
-  if last.len != rgb.len: last = @[]
-  var
-    body = ""
-    next = -1                                    # the light WLED would set next
-  template finish =
-    if body.len > 0: result.add "{\"seg\":{\"id\":0,\"i\":[" & body & "]}}"
-    body = ""
-    next = -1
-  for i in 0 ..< rgb.len div 3:
-    var same = last.len > 0 and (i + refresh) mod 24 != 0
-    if same:
-      for c in i * 3 .. i * 3 + 2:
-        if abs(rgb[c].int - last[c].int) > near: same = false
-    if same: continue
-    if body.len > most - 60: finish()
+func json*(rgb: Bytes): string =
+  ## One web request, before WLED 16. It has to be the whole frame: 0.15.4
+  ## paints everything black at the start of each message, so a frame sent in
+  ## pieces would show only the last piece. Runs of one colour are shortened,
+  ## and colours rounded a little to make more of them.
+  var body = newStringOfCap(rgb.len * 3)
+  let lights = rgb.len div 3
+  func colour(i: int): string =
+    result = "\""
+    for c in 0 .. 2: result.add toHex(int(rgb[i * 3 + c] and 0xFC), 2)
+    result.add '"'
+  var i = 0
+  while i < lights:
+    let c = colour(i)
+    var stop = i + 1
+    while stop < lights and colour(stop) == c: inc stop
     if body.len > 0: body.add ','
-    if i != next: body.add $i & ","
-    body.add '"'
-    for c in i * 3 .. i * 3 + 2:
-      body.add toHex(rgb[c].int, 2)
-      if last.len > 0: last[c] = rgb[c]
-    body.add '"'
-    next = i + 1
-  finish()
-  if last.len == 0: last = rgb
+    if stop - i > 2:                             # from, to, colour
+      body.add $i & "," & $stop & "," & c
+    else:
+      stop = i + 1
+      body.add c                                 # WLED carries on from the last
+    i = stop
+  # "nn": don't pass every frame on to other WLEDs in the house.
+  "{\"udpn\":{\"nn\":true},\"seg\":{\"id\":0,\"i\":[" & body & "]}}"
 
 const ping* = "p"                                  # WLED answers "pong" at once
 const jsonDone* = "{\"seg\":{\"id\":0,\"frz\":false}}"   # give the lights back

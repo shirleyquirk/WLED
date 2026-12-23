@@ -66,6 +66,10 @@ proc message(s: cstring): Message {.importjs: "(#)".}
 proc post(to: cstring, b: Raw, done: proc(trouble: cstring)) {.importjs: """
   ((to, b, done) => fetch('/lights?to=' + encodeURIComponent(to), {method: 'POST', body: b})
     .then(async r => done(r.ok ? '' : await r.text()), () => done('The bridge has stopped.')))(#, #, #)""".}
+proc tellWled(json: cstring, done: proc(trouble: cstring)) {.importjs: """
+  ((json, done) => fetch('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: json, keepalive: true, signal: AbortSignal.timeout ? AbortSignal.timeout(3000) : undefined})
+    .then(r => done(r.ok ? '' : 'error ' + r.status), () => done('no answer')))(#, #)""".}
 proc probe(done: proc(version: float, arch, about: cstring)) {.importjs: """
   (done => fetch('/json/info').then(r => r.json())
     .then(i => done(parseFloat(i.ver) || 0, i.arch || '', 'WLED ' + i.ver + (i.release ? ', ' + i.release : '') + (i.brand && i.brand !== 'WLED' ? ', ' + i.brand : '')), () => done(-1, '', '')))(#)""".}
@@ -164,8 +168,6 @@ var
   route = Nowhere
   small = false                 # an ESP8266: smaller packets
   link: Socket
-  shownThere: Bytes             # what an older WLED is showing now
-  refresh = 0
   queue: seq[Message]           # what's left of the frame being sent
   waiting = false               # for WLED to answer
   sentAt, countedAt = 0.0
@@ -317,19 +319,30 @@ proc sendNext() =
   queue.delete(0)
   sentAt = clock()
 
+proc landed() =
+  ## A whole frame has arrived. Count it, and say how it's going.
+  waiting = false
+  inc sent
+  let since = clock() - countedAt
+  if since > 1000 and sending:
+    let rate = $int(1000 * sent.float / since + 0.5) & " frames a second"
+    air "Sending " & $shape.len & " lights, " & rate &
+        (if route == Text: ". WLED 16 would be faster." else: ".")
+    sent = 0
+    countedAt = clock()
+
 proc answered() =
   if not sending: queue = @[]
-  if queue.len > 0: sendNext()
-  else:
-    waiting = false
-    inc sent
-    let since = clock() - countedAt
-    if since > 1000 and sending:
-      let rate = $int(1000 * sent.float / since + 0.5) & " frames a second"
-      air "Sending " & $shape.len & " lights, " & rate &
-          (if route == Text: ". WLED 16 would be faster." else: ".")
-      sent = 0
-      countedAt = clock()
+  if queue.len > 0: sendNext() else: landed()
+
+proc toOld(lit: seq[Colour]) =
+  if waiting: return                                # late frames are dropped, not queued
+  waiting = true
+  tellWled(cstring(json(lit.bytes))) do (trouble: cstring):
+    if trouble == "": landed()
+    else:
+      waiting = false
+      if sending: air "WLED didn't take that: " & $trouble
 
 proc toHost(lit: seq[Colour]) =
   let since = clock() - sentAt
@@ -338,36 +351,28 @@ proc toHost(lit: seq[Colour]) =
       sentAt = clock()
       air(if link.isNil: "Connecting." else: "Lost the lights. Trying again.")
       queue = @[]
-      shownThere = @[]
       waiting = false
       link = open(answered)
     return
   # Still sending the last frame? Then skip this one, unless WLED has gone quiet.
   if link.readyState != 1 or (waiting and since < 1500): return
-  if waiting: shownThere = @[]                      # it went quiet: start afresh
   waiting = true
   queue = @[]
-  if route == Pixels:
-    for packet in ddp(lit.bytes, small): queue.add packet.raw.message
-  else:
-    inc refresh
-    for text in json(lit.bytes, shownThere, refresh, small): queue.add cstring(text).message
-  if queue.len == 0: waiting = false
+  for packet in ddp(lit.bytes, small): queue.add packet.raw.message
   sendNext()
 
 proc handBack() =
   ## Let WLED go back to its own effects. WLED 16 does that by itself.
   queue = @[]
-  shownThere = @[]
-  if route == Text and not link.isNil and link.readyState == 1:
-    link.send(cstring(jsonDone).message)
+  if route == Text: tellWled(cstring(jsonDone), proc(trouble: cstring) = discard)
 
 proc broadcast(lit: seq[Colour]) =
   if not sending: return
   case route
   of Nowhere: discard
   of Bridge: toBridge(lit)
-  of Pixels, Text: toHost(lit)
+  of Pixels: toHost(lit)
+  of Text: toOld(lit)
 
 proc dreaming(): int = mixE.value.num
 
