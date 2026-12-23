@@ -73,6 +73,14 @@ lights is caught. That's what the sliders are for.
 - A page served by the controller is http, so it can't use the camera, or decode
   GIFs with `ImageDecoder`. Hence filming with the camera app, and `giffile.nim`.
 
+## Speed
+
+One step is always 40 ms of the source, however fast it plays, because that's what
+the dice learn. Slower, a step takes several frames and the picture fades from one
+to the next. Faster, a frame takes several steps, and a video plays faster by
+itself. It isn't learnt from then, or the dream would learn to skip and be sped up
+twice, so it plays at its own speed for the first ten seconds.
+
 ## The page
 
 A review found twenty bugs, and nearly all were one thing started in the middle

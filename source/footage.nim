@@ -15,6 +15,7 @@ proc seeking(v: El): bool {.importjs: "#.seeking".}
 proc paused(v: El): bool {.importjs: "#.paused".}
 proc time(v: El): float {.importjs: "#.currentTime".}
 proc rewind(v: El) {.importjs: "#.currentTime = 0".}
+proc rate(v: El, x: float) {.importjs: "((v, x) => {v.defaultPlaybackRate = v.playbackRate = x})(#, #)".}
 proc error(v: El): int {.importjs: "(v => v.error ? v.error.code : 0)(#)".}
 proc trouble(): cstring {.importjs: "(window.trouble || '')".}
 
@@ -29,6 +30,7 @@ var
   sheet = newCanvas()             # where those are drawn
   ink: Canvas
   due = 0.0                       # when its next frame should show
+  pace = 1.0                      # how fast it plays
   rounds = 0                      # times it has come to its end
   address: cstring = ""           # what's open
   opening = false                 # it hasn't reached the player yet
@@ -103,12 +105,17 @@ proc want*(yes: bool) =
   wanted = yes
   tend()
 
+proc play*(speed: float) =
+  if speed == pace: return
+  pace = speed
+  v.rate(pace)
+
 proc rewind*() =
   if still: return
   if drawn():
     film.rewind
     discard film.next
-    due = clock() + film.delay.float * 10
+    due = clock() + film.delay.float * 10 / pace
   else: v.rewind()
 
 proc time*(): float =
@@ -125,7 +132,7 @@ proc step*() =
       film.rewind
       inc rounds
       if not film.next: return
-    due += film.delay.float * 10
+    due += film.delay.float * 10 / pace
   let img = ink.image(film.w, film.h)
   img.fillWith(film.shades)
   ink.put(img)
@@ -171,7 +178,7 @@ proc open*(f: Picked; done: proc(ok: bool)) =
         sheet.width = film.w
         sheet.height = film.h
         ink = sheet.canvas
-        due = clock() + film.delay.float * 10
+        due = clock() + film.delay.float * 10 / pace
         rounds = 0
         done(true)
     else:

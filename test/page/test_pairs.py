@@ -21,7 +21,7 @@ SET = "([id, v]) => {const e = document.getElementById(id); e.value = v; for (co
 
 PRESS = ["fire", "sea", "play", "noise", "flat", "wound", "negative", "faithful", "tape", "again", "keepOn", "preview",
          "tight", "roomy", "send", "blink", "byCamera", "bySliders", "line", "own", "another", "soft", "hard", "asGrid", "asTree", "over", "round", "#edge [value=tile]", "#edge [value=nothing]", "#how [value=floyd]"]
-SLIDE = {"mix": "50", "clump": "5", "off0a": "90", "budget": "20", "grid": "16", "blur": "30", "zoom": "150", "stretch": "60", "sh": "3"}
+SLIDE = {"mix": "50", "clump": "5", "off0a": "90", "budget": "20", "grid": "16", "blur": "30", "zoom": "150", "stretch": "60", "speed": "2", "sh": "3"}
 
 failed = False
 
