@@ -10,17 +10,26 @@ import itertools, os, sys, time
 from playwright.sync_api import sync_playwright
 from fake_wled import Wled
 
+ONLY = os.environ.get("ONLY", "")   # part of a kind's name, to run just that
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIPS = {n: os.path.join(HERE, "clips", n) for n in ("clock.mp4", "takedown.mp4", "ball.gif")}
 
 # Each changes how the page's own player behaves. `play` is the real one.
 SPITE = """(() => {
   const P = HTMLMediaElement.prototype, play = P.play, no = n => Promise.reject(new DOMException('no', n));
-  let asked = 0, tapped = false;
+  let asked = 0, tapped = false, seed = +('%s'.split(' ')[1]) || 1;
   for (const e of ['click', 'touchend']) addEventListener(e, () => tapped = true, true);
   P.play = function () {
     asked++;
     const kind = '%s';
+    if (kind.startsWith('flaky')) {                 // half the time, something or other
+      seed = seed * 16807 % 2147483647;
+      const luck = seed % 8;
+      if (luck === 0) return new Promise(() => {});
+      if (luck === 1) return no('AbortError');
+      if (luck === 2) return no('NotAllowedError');
+      if (luck === 3) setTimeout(() => this.pause(), 40 + seed % 400);
+    }
     if (kind === 'forgets the first') { if (asked === 1) return new Promise(() => {}); }
     if (kind === 'aborts three times') { if (asked <= 3) return no('AbortError'); }
     if (kind === 'wants a tap') { if (!tapped) return no('NotAllowedError'); }
@@ -30,13 +39,31 @@ SPITE = """(() => {
       else { this.defaultPlaybackRate = 1; this.playbackRate = 1; } }
     return play.call(this);
   };
+  if ('%s' === 'fails, then works') {
+    const d = Object.getOwnPropertyDescriptor(P, 'src'), e = Object.getOwnPropertyDescriptor(P, 'error');
+    let bad = 0, last = '';
+    Object.defineProperty(P, 'src', {get() { return d.get.call(this) }, set(v) {
+      if (v !== last) { last = v; bad = 1; setTimeout(() => this.dispatchEvent(new Event('error')), 50) } else bad = 0;
+      d.set.call(this, v) }});
+    Object.defineProperty(P, 'error', {get() { return bad ? {code: 4} : e.get.call(this) }});
+  }
+  if ('%s' === 'one frame, then black') {
+    const C = CanvasRenderingContext2D.prototype, draw = C.drawImage, d = Object.getOwnPropertyDescriptor(P, 'src');
+    let opened = {}, shown = 0;
+    Object.defineProperty(P, 'src', {get() { return d.get.call(this) },
+      set(v) { opened[v] = (opened[v] || 0) + 1; shown = 0; d.set.call(this, v) }});
+    C.drawImage = function (v, ...a) {
+      if (v.tagName !== 'VIDEO' || opened[v.src] > 1 || shown++ < 3) return draw.call(this, v, ...a);
+      this.fillStyle = '#000'; this.fillRect(0, 0, this.canvas.width, this.canvas.height) };
+  }
   if ('%s' === 'loads nothing unasked') {
     const d = Object.getOwnPropertyDescriptor(P, 'readyState');
     Object.defineProperty(P, 'readyState', {get() { return asked ? d.get.call(this) : Math.min(1, d.get.call(this)) }});
   }
 })()"""
 KINDS = ["behaves", "forgets the first", "aborts three times", "pauses by itself", "loads nothing unasked",
-         "plays but stands still", "wants a tap"]
+         "plays but stands still", "fails, then works", "one frame, then black", "wants a tap",
+         "flaky 11", "flaky 22", "flaky 33", "flaky 44"]
 
 
 def check(page, clip, tap, patience=14):
@@ -60,14 +87,14 @@ def main():
     with sync_playwright() as p:
         for name in browsers:
             browser = p.chromium.launch(channel="chrome") if name == "chrome" else getattr(p, name).launch()
-            for kind, shape in itertools.product(KINDS, ("tree", "flat")):
+            for kind, shape in itertools.product([k for k in KINDS if not ONLY or ONLY in k], ("tree", "flat")):
                 wled = Wled(page_file)
                 context = browser.new_context(viewport={"width": 390, "height": 844})
                 context.route("https://**", lambda r: r.abort())
                 page = context.new_page()
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
-                page.add_init_script(SPITE % (kind, kind))
+                page.add_init_script(SPITE.replace('%s', kind))
                 page.goto(wled.url)
                 page.wait_for_selector("#wound[aria-pressed=true]")
                 if shape == "flat": page.click("#flat")

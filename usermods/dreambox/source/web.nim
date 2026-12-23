@@ -171,6 +171,7 @@ proc fromVideo(): bool =
     if sum.float >= 0.985 * float(w * h):
       u = v
       break
+  footage.saw(u)
   let ease = if primed: 0.03 else: 1.0
   lo += ease * (l.float - lo)
   hi += ease * (max(l + 12, u).float - hi)

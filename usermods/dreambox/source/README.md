@@ -62,6 +62,8 @@ and JavaScript builds dream identical frames.
 | `temper.nim` | Temper colours, from the interference of light in oxide on steel |
 | `scenes.nim` | A synthetic fire and sea to watch |
 | `terminal.nim`, `web.nim`, `page.html` | The two front ends |
+| `footage.nim` | Opens a video or GIF, and keeps it playing whatever the phone does |
+| `browser.nim` | The few bits of the browser, and of WLED's web interface, that the page needs |
 | `packets.nim` | The three ways WLED takes pixels |
 | `wled.nim`, `serve.nim` | Finding WLED controllers, and the bridge from the page to them |
 | `seed.nim` | Squeezes a dream from 9 MB to a file of a few tens of KB |
