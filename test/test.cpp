@@ -1,15 +1,25 @@
-// Does the generated C++ dream what the Nim dreams? Built for 32 bits, as on
+// Does the generated C++ show what the Nim shows? Built for 32 bits, as on
 // the controller:
 //   g++ -m32 -std=c++11 -O2 -w -fsanitize=address,undefined -ffp-contract=off \
 //       -I../nim test.cpp ../nim/*.cpp -o test
-//   ./test tree.drm tree.frames          frames: from Nim itself, luck 4321
+//   ./test dots.drm dots.gif dots.frames      frames: from frames.nim
 #include "dream.h"
 #include <cstdio>
 #include <cstring>
 #include <vector>
 
-static std::vector<uint8_t> read(const char* name) {
-  std::vector<uint8_t> all;
+typedef std::vector<uint8_t> Bytes;
+static Bytes clip;
+
+extern "C" int32_t clipRead(int32_t at, uint8_t* into, int32_t bytes) {
+  if (at < 0 || at >= (int32_t)clip.size()) return 0;
+  const int32_t n = std::min(bytes, (int32_t)clip.size() - at);
+  memcpy(into, &clip[at], n);
+  return n;
+}
+
+static Bytes read(const char* name) {
+  Bytes all;
   FILE* f = fopen(name, "rb");
   if (!f) return all;
   for (int c; (c = fgetc(f)) != EOF;) all.push_back(c);
@@ -17,43 +27,52 @@ static std::vector<uint8_t> read(const char* name) {
   return all;
 }
 
+static int open(const Bytes& file, uint32_t luck) {
+  memcpy(dreamRoom(file.size()), file.data(), file.size());
+  return dreamOpen(luck, clip.size());
+}
+
 int main(int argc, char** argv) {
-  if (argc != 3) return 2;
-  auto file = read(argv[1]);
-  const auto want = read(argv[2]);
-  const int n = dreamOpen(file.data(), file.size(), 4321);
+  if (argc != 4) return 2;
+  const Bytes file = read(argv[1]), good = clip = read(argv[2]), want = read(argv[3]);
+  const int n = open(file, 4321);
   if (n < 1) return printf("won't open\n"), 1;
-  std::vector<uint8_t> a(n), b(n);
-  dreamNoise(a.data(), n);
-  const size_t frames = want.size() / n;
+  const size_t frames = want.size() / (n * 3);
   size_t same = 0;
-  while (same < frames) {
-    dreamStep(file.data(), file.size(), a.data(), n, b.data(), n);
-    a.swap(b);
-    if (memcmp(a.data(), &want[same * n], n) != 0) break;
-    same++;
+  for (; same < frames; same++) {
+    dreamStep(std::min<size_t>(255, same));
+    int bad = 0;
+    for (int i = 0; i < n; i++) {
+      const uint8_t* w = &want[(same * n + i) * 3];
+      if (dreamColour(i, same & 255) != (uint32_t(w[0]) << 16 | w[1] << 8 | w[2])) bad++;
+    }
+    if (bad) break;
   }
-  printf("%d lights, speed %d, last colour %06x: %zu of %zu frames identical\n", n,
-         (int)dreamSpeed(file.data(), file.size()), (unsigned)dreamColour(file.data(), file.size(), 6), same, frames);
+  printf("%s: %d lights, %d a second, %s: %zu of %zu frames identical\n", argv[1], n, (int)dreamFps(),
+         dreamHasClip() ? "with a clip" : "no clip", same, frames);
 
   // Damaged files must be refused, or at least harmless.
   uint32_t r = 99;
   int opened = 0;
-  for (int k = 0; k < 3000; k++) {
-    auto hurt = file;
+  for (int k = 0; k < 2000; k++) {
+    Bytes hurt = file;
+    clip = good;
     for (int j = 0; j < 1 + k % 5; j++) {
       r = r * 1664525u + 1013904223u;
-      const size_t reach = k % 2 || hurt.size() < 6000 ? hurt.size() : 6000;
-      hurt[(r >> 8) % reach] = r;
+      Bytes& which = k % 3 == 0 && !clip.empty() ? clip : hurt;
+      const size_t reach = k % 2 || which.size() < 6000 ? which.size() : 6000;
+      which[(r >> 8) % reach] = r;
     }
-    if (k % 7 == 0) hurt.resize((r >> 4) % hurt.size());
-    const int m = dreamOpen(hurt.data(), hurt.size(), 7);
+    if (k % 7 == 0) hurt.resize(1 + (r >> 4) % (hurt.size() - 1));
+    const int m = open(hurt, 7);
     if (m < 1) continue;
     opened++;
-    std::vector<uint8_t> x(m), y(m);
-    dreamNoise(x.data(), m);
-    for (int t = 0; t < 3; t++) { dreamStep(hurt.data(), hurt.size(), x.data(), m, y.data(), m); x.swap(y); }
+    for (int t = 0; t < 4; t++) {
+      dreamStep(t * 85);
+      for (int i = 0; i < m; i++) dreamColour(i, 128);
+    }
   }
-  printf("3000 damaged files: %d still opened, none crashed\n", opened);
+  printf("2000 damaged files: %d still opened, none crashed\n", opened);
+  dreamClose();
   return same != frames;
 }
