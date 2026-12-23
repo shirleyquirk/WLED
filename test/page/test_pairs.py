@@ -39,16 +39,21 @@ def ready(page):
     page.wait_for_function("!document.querySelector('.stick ~ *').inert", timeout=120000)
 
 
+def pick(page, file):
+    page.evaluate("document.getElementById('file').value = ''")       # as a tap on it would, or the same one is ignored
+    page.set_input_files("#file", file)
+
+
 def start(page, what):
     if what == "recording": page.click("#tape")
     if what == "keeping": page.click("#keepOn")
     if what == "playing back":
         page.evaluate(SET, ["longest", "5"]); page.click("#tape"); page.wait_for_function("document.getElementById('tape').textContent === 'Record'"); page.wait_for_timeout(200)
     if what == "previewing": page.click("#preview")
-    if what == "a video": page.set_input_files("#file", CLOCK)
+    if what == "a video": pick(page, CLOCK)
     if what == "recording a video":
-        page.set_input_files("#file", CLOCK); page.wait_for_function("document.getElementById('say').textContent.startsWith('Showing')"); page.click("#tape")
-    if what == "a GIF": page.set_input_files("#file", BALL)
+        pick(page, CLOCK); page.wait_for_function("document.getElementById('fire').getAttribute('aria-pressed') !== 'true' && document.getElementById('say').textContent.startsWith('Showing')"); page.click("#tape")
+    if what == "a GIF": pick(page, BALL)
 
 
 with sync_playwright() as play:
@@ -109,7 +114,7 @@ with sync_playwright() as play:
     page.goto(Wled(sys.argv[1]).url)
     page.wait_for_selector("#wound[aria-pressed=true]")
     png = page.evaluate("(() => {const c = document.createElement('canvas'); c.width = 300; c.height = 600; const x = c.getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 150, 600); x.fillStyle = 'blue'; x.fillRect(150, 0, 150, 600); return c.toDataURL().split(',')[1]})()")
-    page.set_input_files("#file", {"name": "tall.png", "mimeType": "image/png", "buffer": base64.b64decode(png)})
+    pick(page, {"name": "tall.png", "mimeType": "image/png", "buffer": base64.b64decode(png)})
     page.click("#asGrid")
     page.wait_for_timeout(1200)
     shape = page.evaluate("['--w', '--h'].map(n => +document.getElementById('panel').style.getPropertyValue(n))")
@@ -117,10 +122,10 @@ with sync_playwright() as play:
     lit = """how => {document.querySelector(`#edge [value=${how}]`).click(); return new Promise(done => setTimeout(() => {
         const o = document.getElementById('out'), d = o.getContext('2d').getImageData(0, 0, o.width, o.height).data;
         const at = x => {const i = 4 * (o.width * (o.height >> 1) + x); return d[i] > 120 ? 'red' : d[i + 2] > 120 ? 'blue' : 'dark'};
-        done([at(4), at(o.width - 5)])}, 1200))}"""
+        done([at(62), at(o.width - 63)])}, 1200))}"""
     page.evaluate(SET, ["zoom", "90"])
     ends = {how: page.evaluate(lit, how) for how in ("mirror", "tile", "nothing")}
-    say(ends["nothing"] == ["dark", "dark"] and ends["tile"][0] != ends["mirror"][0], f"past its edge: {ends}")
+    say(ends["nothing"] == ["dark", "dark"] and ends["mirror"] == ["red", "blue"] and ends["tile"] == ["blue", "red"], f"past its edge: {ends}")
     cdp, box = context.new_cdp_session(page), page.locator("#out").bounding_box()
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     touch = lambda kind, *at: cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": a, "y": b, "id": i} for i, (a, b) in enumerate(at)]})
@@ -157,12 +162,12 @@ with sync_playwright() as play:
     # A slow file must not replace a later one.
     page = fresh(Wled(sys.argv[1]), "const slow = File.prototype.arrayBuffer; File.prototype.arrayBuffer = async function () "
                  "{if (this.name.includes('takedown')) await new Promise(r => setTimeout(r, 1500)); return slow.call(this)}")
-    page.set_input_files("#file", TAKEDOWN)
+    pick(page, TAKEDOWN)
     page.wait_for_timeout(100)
-    page.set_input_files("#file", CLOCK)
+    pick(page, CLOCK)
     page.wait_for_timeout(3000)
     size = page.evaluate("[document.getElementById('vid').videoWidth, document.getElementById('vid').videoHeight]")
-    page.set_input_files("#file", TAKEDOWN)
+    pick(page, TAKEDOWN)
     page.wait_for_timeout(3000)
     other = page.evaluate("[document.getElementById('vid').videoWidth, document.getElementById('vid').videoHeight]")
     say(size != other, f"a slow file, then a quick one: shows the quick one {size}, not {other}")
