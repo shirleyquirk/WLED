@@ -12,5 +12,9 @@ exec "nim js --hints:off -d:danger -o:" & tmp / "web.js web.nim"
 # So one copy can be told from another: a number that goes up with every commit.
 let build = "build " & $(parseInt(gorge("git rev-list --count HEAD")) +
   ord(gorge("git status --porcelain -- . ':!index.html'") != "")) & ", " & gorge("date +'%-d %b %H:%M'")
+# Space on the controller is short, so squash the script if terser is about
+# (npm install -g terser).
+if findExe("terser") != "":
+  exec "terser " & tmp / "web.js" & " --compress --mangle --output " & tmp / "web.js"
 writeFile "index.html", readFile("page.html").replace("@BUILD@", build).replace("@SCRIPT@", readFile(tmp / "web.js"))
 echo "index.html built: ", build
