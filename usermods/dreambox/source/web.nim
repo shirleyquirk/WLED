@@ -130,6 +130,8 @@ var
   fingers: seq[tuple[id: int; x, y: float]] # on that view
   held0: tuple[x, y, apart, right, down, zoom: float] # when the last one came or went
   dragged = false
+  before, now: seq[Colour]      # the last two steps, to fade between
+  through = 1.0                 # how far from one to the other
   wantGrid = false              # look at the grid, not the tree
   srcSeen = true                # the small picture is on the screen
   ticks = 0
@@ -315,6 +317,14 @@ proc fromLoop() =
     light[i] /= n.float
     for c in real[i].mitems: c /= n.float
 
+const Speeds = [0.1, 0.15, 0.25, 0.35, 0.5, 0.7, 0.85, 1, 1.25, 1.5, 2, 3, 4]
+
+proc pace(): float =
+  ## Steps a tick. A video has to be watched at its own speed for ten seconds
+  ## before it can go faster, or there'd be nothing to dream from.
+  result = if job == Idle: Speeds[($$"speed").value.num] else: 1.0
+  if source == FromVideo and box.seen < 250: result = min(result, 1)
+
 proc watch() =
   if source == FromVideo:
     if not fromVideo(): return
@@ -331,7 +341,7 @@ proc watch() =
       if wound and sights.len == 0: fir.cover(colours[j], mapping, channel) else: channel = colours[j].cells
       for i, v in channel: real[i][j] = v
   light.dither(live, box.levels, (if where == Before: how else: Dither.None), shape, debt, dice)
-  if primed: box.learn(last, live)
+  if primed and (source != FromVideo or pace() <= 1): box.learn(last, live)      # or it learns to skip
   primed = true
   swap(last, live)              # `last` is now the newest frame
 
@@ -470,18 +480,23 @@ proc plotGrid(c: Canvas; img: Image; lit: seq[Colour]) =
       mark(int((sight.at[0] * w.float - gridLeft) * gridSize), int((sight.at[1] * h.float - gridTop) * gridSize), 0.35)
   c.put(img)
 
-proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardable.} =
-  ## `ease` fades between frames, like an LED's afterglow: 1 = no fade, 0 = off.
+proc colouring(f: Frame): seq[Colour] =
+  ## The colour of every pixel, dithered if need be.
   let thin = thinned()
   if thin:
     let bright = brightness()
     for i, v in f: level[i] = bright[v]
     level.dither(shown, shades, how, shape, debt, dice)
   let pal = shadesOf(if thin: shades else: box.levels)
-  var lit = newSeq[Colour](f.len)
+  result = newSeq[Colour](f.len)
   for i in 0 ..< f.len:
-    lit[i] = if playing(): real[i] else: pal[if thin: shown[i] else: f[i]]
-    if ease > 0:
+    result[i] = if playing(): real[i] else: pal[if thin: shown[i] else: f[i]]
+
+proc paint(c: Canvas; img: Image; pixels: seq[Colour]; ease = 0.0): seq[Colour] {.discardable.} =
+  ## `ease` fades between frames, like an LED's afterglow: 1 = no fade, 0 = off.
+  var lit = pixels
+  if ease > 0:
+    for i in 0 ..< lit.len:
       for j in 0 .. 2: glow[i][j] += ease * (lit[i][j] - glow[i][j])
       lit[i] = glow[i]
   let grid = ease > 0 and showingGrid()              # only in the big picture
@@ -685,13 +700,10 @@ proc dreamFromStatic() =
   mixE.value = "100"
   view.noise(dice, box.levels)
 
-proc tick() =
-  inc ticks
-  if sights.len > 0 and spin != 0:
-    mapping.spun += spin / 60 * 0.04
-    aim()
+proc step(look: bool) =
+  ## One step of whatever it's doing. `look` = take in the source as well.
   let cableOut = dreaming() == 100 and not warming
-  if not cableOut:
+  if look and not cableOut:
     watch()
     if warming:
       let
@@ -703,7 +715,6 @@ proc tick() =
         warming = false
         if fromStatic: dreamFromStatic()
         elif not touched: glide()
-  let began = clock()
   if warming or dreaming() == 0 or box.seen == 0:
     for i, v in last: next[i] = v
   else:
@@ -713,9 +724,34 @@ proc tick() =
       copyPlayer.dream(copy, view, next, last, mix)
     else: box.dream(view, next, last, mix, dice)
   swap(view, next)
-  held = paint(outC, outI, view, if running: 0.55 else: 1.0)
+
+proc between(a, b: seq[Colour]; part: float): seq[Colour] =
+  if part >= 1 or a.len != b.len: return b
+  result = newSeq[Colour](b.len)
+  for i in 0 ..< b.len:
+    for j in 0 .. 2: result[i][j] = a[i][j] + part * (b[i][j] - a[i][j])
+
+proc tick() =
+  ## 25 times a second. A slow dream takes several of these to a step, and the
+  ## picture fades from each step to the next. A fast one takes several steps.
+  inc ticks
+  if sights.len > 0 and spin != 0:
+    mapping.spun += spin / 60 * 0.04
+    aim()
+  let speed = if warming: 1.0 else: pace()
+  footage.play(speed)
+  through += speed
+  var steps = 0
+  while through > 1.000001:
+    through -= 1
+    step(look = steps == 0 or source != FromVideo)  # a video goes faster by itself
+    inc steps
+  let began = clock()
+  if steps > 0 or now.len != view.len: (before, now) = (now, colouring(view))
+  held = paint(outC, outI, between(before, now, through), 0.55)
   broadcast held
-  if not cableOut and srcSeen and ticks mod 3 == 0: paint(srcC, srcI, last)     # small, and it needn't be smooth
+  if dreaming() < 100 or warming:
+    if srcSeen and ticks mod 3 == 0: paint(srcC, srcI, colouring(last))     # small, and it needn't be smooth
   tell()
   drawing += 0.1 * (clock() - began - drawing)
 
@@ -888,7 +924,8 @@ proc redraw() =
     tapeSay "Back to the live picture, to show the change. Record again to keep it."
   swatches()
   if not running:
-    held = paint(outC, outI, view, 1)
+    now = colouring(view)
+    held = paint(outC, outI, now, 1)
     tell()
 
 proc grain() = panelE.toggle("bare", wound or outE.clientWidth / outE.width < 4)
@@ -1196,6 +1233,12 @@ for yes in [false, true]:
       wantGrid = yes
       fitView()
       redraw())
+if kept("speed") != "": ($$"speed").value = kept("speed")
+proc speedSay() = ($$"speedV").textContent = cstring($Speeds[($$"speed").value.num] & "x")
+speedSay()
+($$"speed").on("input", proc(e: Ev) =
+  keep("speed", ($$"speed").value)
+  speedSay())
 srcE.whenSeen(proc(yes: bool) = srcSeen = yes)
 resE.on("change", proc(e: Ev) = (layout(); start(); redraw()))
 shadesE.on("input", proc(e: Ev) =
