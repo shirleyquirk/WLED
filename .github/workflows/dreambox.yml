@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -qy g++-multilib
           g++ -m32 -msse2 -mfpmath=sse -std=c++11 -O2 -w -fsanitize=address,undefined -ffp-contract=off -I../nim test.cpp ../nim/*.cpp -o test
-          for dream in tree panel; do gunzip -k $dream.*.gz && ./test $dream.drm $dream.frames; done
+          for dream in plain dots fire; do gunzip -k $dream.*.gz && ./test $dream.drm $dream.gif $dream.frames || exit 1; done
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
