@@ -20,8 +20,8 @@ CLOCK, TAKEDOWN, BALL = (os.path.join(HERE, "clips", c) for c in ("clock.mp4", "
 SET = "([id, v]) => {const e = document.getElementById(id); e.value = v; for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, {bubbles: true}))}"
 
 PRESS = ["fire", "sea", "play", "noise", "flat", "wound", "negative", "faithful", "tape", "again", "keepOn", "preview",
-         "tight", "roomy", "send", "blink", "byCamera", "bySliders", "line", "own", "another", "#how [value=floyd]"]
-SLIDE = {"mix": "50", "clump": "5", "off0a": "90", "budget": "20", "sh": "3"}
+         "tight", "roomy", "send", "blink", "byCamera", "bySliders", "line", "own", "another", "soft", "hard", "over", "round", "#how [value=floyd]"]
+SLIDE = {"mix": "50", "clump": "5", "off0a": "90", "budget": "20", "grid": "16", "blur": "30", "zoom": "150", "sh": "3"}
 
 failed = False
 
@@ -91,6 +91,16 @@ with sync_playwright() as play:
             if stale: bad.append(f"{press}: {', '.join(stale)}")
         say(not bad, f"every control during {what}" + "".join("\n     " + b for b in bad))
         page.close()
+
+    # A grid only gets looked at from elsewhere, so it mustn't forget.
+    page = fresh(Wled(sys.argv[1]))
+    seen = "() => +document.getElementById('say').textContent.replace(/[^0-9]/g, '')"
+    before = page.evaluate(seen)
+    for press in "round", "over": page.click("#" + press)
+    page.evaluate(SET, ["zoom", "140"])
+    page.wait_for_timeout(200)
+    say(page.evaluate(seen) >= before, "laying the picture differently forgets nothing")
+    page.close()
 
     # Controllers that misbehave.
     FETCH = "const real = window.fetch; window.fetch = (u, o) => {%s; return real(u, o)}"

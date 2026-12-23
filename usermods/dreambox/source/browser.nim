@@ -42,6 +42,8 @@ proc rect*(e: El): Rect {.importjs: "#.getBoundingClientRect()".}
 proc canvas*(e: El): Canvas {.importjs: "#.getContext('2d', {willReadFrequently: true})".}
 proc image*(c: Canvas, w, h: int): Image {.importjs: "#.createImageData(@)".}
 proc put*(c: Canvas, i: Image) {.importjs: "#.putImageData(#, 0, 0)".}
+proc blacken*(i: Image) {.importjs: "new Uint32Array(#.data.buffer).fill(0xff000000)".}
+proc whenSeen*(e: El, f: proc(yes: bool)) {.importjs: "((e, f) => new IntersectionObserver(l => f(l[l.length - 1].isIntersecting)).observe(e))(#, #)".}
 proc get*(c: Canvas, w, h: int): Image {.importjs: "#.getImageData(0, 0, #, #)".}
 proc draw*(c: Canvas, v: El, sx, sy, sw, sh: float, w, h: int) {.importjs: "#.drawImage(#, #, #, #, #, 0, 0, #, #)".}
 proc `[]`*(b: Raw, i: int): int {.importjs: "#[#]".}

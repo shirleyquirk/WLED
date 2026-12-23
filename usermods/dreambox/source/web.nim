@@ -54,6 +54,10 @@ type Mode = enum
   Replaying                     # playing the file back
   Previewing                    # behaving as the firmware does, with no phone
 
+type Stamp = object              # a light's dot in the preview, ready to print
+  light, first, last: int       # and which of `prints` are its own
+  strength: float
+
 type Dot = object                 # a light as drawn
   x, y: float
   front, on: bool
@@ -82,7 +86,7 @@ var
   copy: Bytes                   # a dream file, as the controller would have it
   copyPlayer: Player
   shelf: seq[Dream]             # dream files, as they'd be on the controller
-  shelfFor: seq[int]            # and the lights they were made for
+  shelfFor = 0                  # and how many lights they were made for
   solo: Stage
   soloClip: Bytes
   soloName = ""
@@ -116,6 +120,12 @@ var
   ramp: Ramp
   wound = false                 # lights round a tree, or a flat panel
   clump = 1                     # neighbouring lights that act as one pixel
+  soft = true                   # or dream on a square grid, and lay that on the tree
+  sights: seq[Sight]              # what each light sees of the grid; empty = there isn't one
+  stamps: seq[Stamp]
+  prints: seq[tuple[at: int; ink: float]]
+  srcSeen = true                # the small picture is on the screen
+  ticks = 0
   measured: seq[Spot]           # where the camera found the lights
   measuredBroad = 0.0
   trust = false                 # go by that, rather than by the sliders
@@ -123,7 +133,7 @@ var
   fir: Lay                     # the lights, whichever way we know where they are
   mapping = Mapping(above: true, zoom: 1)
   spin = 0.0                    # turns a minute
-  fromAbove = true              # which way the preview looks
+  fromAbove = true              # which way the preview is seen
   dots: seq[Dot]
   shape: Shape
   colours: array[3, Picture]    # the same, in colour, for playing it straight
@@ -156,6 +166,14 @@ var
 # --- watching ---
 
 proc dreaming(): int = mixE.value.num
+
+proc gridded(): bool =
+  ## A loop has a colour for each light, and no picture to put on a grid.
+  wound and soft and source != FromLoop
+
+proc aim() =
+  ## Point every light at the grid.
+  sights = if gridded(): fir.sights(mapping, picture.w, picture.h, ($$"blur").value.num / 100) else: @[]
 
 proc playing(): bool =
   ## Showing a clip as it is: no box, no palette.
@@ -276,12 +294,14 @@ proc watch() =
   elif source == FromLoop: fromLoop()
   else: show.next(picture, dice)
   if source == FromLoop: discard
-  elif wound: (mapping.spun += spin / 60 * 0.04; fir.cover(picture, mapping, light))
+  elif wound and sights.len == 0:
+    mapping.spun += spin / 60 * 0.04
+    fir.cover(picture, mapping, light)
   else: light = picture.cells
   if playing() and source != FromLoop:
     var channel = light
     for j in 0 .. 2:
-      if wound: fir.cover(colours[j], mapping, channel) else: channel = colours[j].cells
+      if wound and sights.len == 0: fir.cover(colours[j], mapping, channel) else: channel = colours[j].cells
       for i, v in channel: real[i][j] = v
   light.dither(live, box.levels, (if where == Before: how else: Dither.None), shape, debt, dice)
   if primed: box.learn(last, live)
@@ -326,24 +346,50 @@ proc guide(): seq[Colour] =
 proc spread(lit: seq[Colour]): seq[Colour] =
   ## From one colour a pixel to one a light, as they're wired.
   if not wound: return lit
-  for cell in fir.cellOf: result.add(if cell == Off: [0.0, 0, 0] else: lit[cell])
+  result = newSeq[Colour](fir.spots.len)
+  if sights.len == 0:
+    for i, cell in fir.cellOf:
+      if cell != Off: result[i] = lit[cell]
+  else:
+    for i in 0 ..< sights.len:
+      template sight: Sight = sights[i]
+      if sight.dot[0] == Off: continue
+      for k in 0 .. 3:
+        for j in 0 .. 2: result[i][j] += sight.share[k] * lit[sight.dot[k]][j]
+
+proc carve() =
+  ## Work out once which pixels of the preview each light covers. Drawing them
+  ## as circles took a phone longer than all the dreaming.
+  stamps = @[]
+  prints = @[]
+  for front in [false, true]:                       # the far side is fainter
+    for i, s in dots:
+      if s.front != front or not s.on: continue
+      let
+        r = if fromAbove: 3.0 elif front: 3.6 else: 2.4
+        first = prints.len
+      for y in max(0, int(s.y - r)) .. min(ViewH - 1, int(s.y + r + 1)):
+        for x in max(0, int(s.x - r)) .. min(ViewW - 1, int(s.x + r + 1)):
+          let ink = clamp(r + 0.5 - hypot(x.float + 0.5 - s.x, y.float + 0.5 - s.y), 0.0, 1.0)
+          if ink > 0: prints.add (4 * (y * ViewW + x), ink)
+      stamps.add Stamp(light: i, first: first, last: prints.len - 1, strength: if front: 1.0 else: 0.3)
 
 proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
-  if not wound:
+  if wound:
+    img.blacken
+    for s in 0 ..< stamps.len:
+      template stamp: Stamp = stamps[s]
+      for j in 0 .. 2:
+        let v = lit[stamp.light][j] * stamp.strength
+        for p in stamp.first .. stamp.last:
+          let at = prints[p].at + j
+          let ink = v * prints[p].ink
+          if ink > img.data[at].float: img.data[at] = ink
+  else:
     for i in 0 ..< lit.len:
       for j in 0 .. 2: img.data[i * 4 + j] = lit[i][j]
       img.data[i * 4 + 3] = 255
-    c.put(img)
-    return
-  c.ink(0, 0, 0)
-  c.slab(0, 0, ViewW, ViewH)
-  for front in [false, true]:                       # far side first, and fainter
-    let seen = if front: 1.0 else: 0.3
-    for i in 0 ..< dots.len:                        # by number: `for s in dots` copies each in JS
-      template s: Dot = dots[i]
-      if s.front == front and s.on:
-        c.ink(int(lit[i][0] * seen), int(lit[i][1] * seen), int(lit[i][2] * seen))
-        c.dot(s.x, s.y, if fromAbove: 3.0 elif front: 3.6 else: 2.4)
+  c.put(img)
 
 proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardable.} =
   ## `ease` fades between frames, like an LED's afterglow: 1 = no fade, 0 = off.
@@ -530,7 +576,9 @@ proc glide() =
 proc makeCopy() =
   ## Pack the dream into a file, colours and all, and play it from there.
   var look = Look(fps: 25)
-  if wound: look.cellOf = fir.cellOf
+  if sights.len > 0:                                 # the controller can't blend them yet
+    for s in sights: look.cellOf.add s.nearest
+  elif wound: look.cellOf = fir.cellOf
   else:
     for i in 0 ..< shape.len: look.cellOf.add i
   if thinned():
@@ -554,6 +602,10 @@ proc dreamFromStatic() =
   view.noise(dice, box.levels)
 
 proc tick() =
+  inc ticks
+  if sights.len > 0 and spin != 0:
+    mapping.spun += spin / 60 * 0.04
+    aim()
   let cableOut = dreaming() == 100 and not warming
   if not cableOut:
     watch()
@@ -579,7 +631,7 @@ proc tick() =
   swap(view, next)
   held = paint(outC, outI, view, if running: 0.55 else: 1.0)
   broadcast held
-  if not cableOut: paint(srcC, srcI, last)
+  if not cableOut and srcSeen and ticks mod 3 == 0: paint(srcC, srcI, last)     # small, and it needn't be smooth
   tell()
   drawing += 0.1 * (clock() - began - drawing)
 
@@ -770,6 +822,7 @@ proc measure() =
       dot.x = ViewW / 2 + r * sin(angle)
       dot.y = 30 + spot.down * 330 + 0.12 * r * cos(angle)
     dots.add dot
+  carve()
   mapping.zoom = ($$"zoom").value.num / 100
   mapping.right = ($$"right").value.num / 100
   mapping.down = ($$"down").value.num / 100
@@ -791,18 +844,18 @@ proc measure() =
 
 proc layout() =                                     # after a change of size or shape
   var
-    w = if wound: 64 else: resE.value.num
+    w = if gridded(): ($$"grid").value.num elif wound: 64 else: resE.value.num
     h = w * 5 div 8
   let (cw, ch) = footage.size()
   if wound and source == FromVideo and cw > 0:      # keep all of a clip
-    w = max(8, 96 * cw div max(cw, ch))
-    h = max(8, 96 * ch div max(cw, ch))
+    let long = if gridded(): w else: 96
+    w = max(4, long * cw div max(cw, ch))
+    h = max(4, long * ch div max(cw, ch))
   picture = initPicture(w, h)
   for c in colours.mitems: c = picture
-  if wound:
-    measure()
-    shape = fir.shape
-  else: shape = panel(w, h)
+  if wound: measure()
+  aim()
+  shape = if wound and sights.len == 0: fir.shape else: panel(w, h)
   light = newSeq[float](shape.len)
   level = light
   last = newSeq[uint8](shape.len)
@@ -811,8 +864,9 @@ proc layout() =                                     # after a change of size or 
   next = last
   shown = last
   debt = @[]
-  if fir.cellOf != shelfFor:                        # made for other lights
-    shelfFor = fir.cellOf
+  let lights = if wound: Lights else: shape.len
+  if lights != shelfFor:
+    shelfFor = lights
     shelf = @[]
   ($$"taped").hidden = true
   glow = newSeq[Colour](shape.len)
@@ -830,13 +884,28 @@ proc layout() =                                     # after a change of size or 
   panelE.setVar("--w", w)
   panelE.setVar("--h", h)
   ($$"resBox").hidden = wound
-  ($$"clumpBox").hidden = not wound
+  ($$"dots").hidden = not wound
+  ($$"clumpBox").hidden = not wound or gridded()
+  ($$"gridBox").hidden = not gridded()
+  ($$"blurBox").hidden = not gridded()
   grain()
+
+proc refit() =
+  ## The lights or the picture have moved. A grid doesn't mind, it's only seen
+  ## from elsewhere. Otherwise its neighbours have changed, so start again.
+  if sights.len > 0:
+    measure()
+    aim()
+  else:
+    layout()
+    start()
+  redraw()
 
 proc nudge() =
   ## A slider is on its way. If that adds or takes lights, all else must follow.
   measure()
-  if wound and fir.shape.len != shape.len:
+  if sights.len > 0: aim()
+  elif wound and fir.shape.len != shape.len:
     layout()
     start()
   redraw()
@@ -852,6 +921,7 @@ proc press(group: El, value: cstring) =
 
 proc choose(s: Source) =
   source = s
+  if gridded() != (sights.len > 0): layout()
   touched = s == FromLoop                           # leave the slider alone
   fromStatic = false
   mixE.value = "0"
@@ -869,6 +939,8 @@ proc label() =
   ($$"clumpV").textContent = cstring($(Lights div size) & " pixels" &
     (if size > 1: ", " & $size & " lights each" else: ""))
   ($$"shV").textContent = shadesE.value
+  ($$"gridV").textContent = ($$"grid").value
+  ($$"blurV").textContent = cstring($($$"blur").value & "%")
 
 ($$"fire").on("click", proc(e: Ev) = (choose(FromFire); run(true)))
 ($$"sea").on("click", proc(e: Ev) = (choose(FromSea); run(true)))
@@ -924,8 +996,9 @@ panelE.on("pointerdown", proc(e: Ev) =              # throw in some light
       view[i] = uint8(box.levels - 1)
   if wound:
     for i, dot in dots:
-      if dot.on and dot.front and hypot(dot.x - x, dot.y - y) <= near and fir.cellOf[i] != Off:
-        view[fir.cellOf[i]] = uint8(box.levels - 1)
+      if dot.on and dot.front and hypot(dot.x - x, dot.y - y) <= near:
+        let cell = if sights.len > 0: sights[i].nearest else: fir.cellOf[i]
+        if cell != Off: view[cell] = uint8(box.levels - 1)
   redraw())
 resE.on("input", proc(e: Ev) = label())
 let saved = kept("clump")
@@ -938,6 +1011,32 @@ clump = Clumps[($$"clump").value.num]
   layout()
   start()
   redraw())
+soft = kept("soft") != "no"
+for id in [cstring"grid", "blur"]:
+  let saved = kept(id)
+  if saved != "": ($$id).value = saved
+  ($$id).on("input", proc(e: Ev) = label())
+($$"grid").on("change", proc(e: Ev) =
+  keep("grid", ($$"grid").value)
+  layout()
+  start()
+  redraw())
+($$"blur").on("input", proc(e: Ev) =
+  keep("blur", ($$"blur").value)
+  aim()
+  redraw())
+for yes in [false, true]:
+  capture yes:
+    ($$(if yes: cstring"soft" else: "hard")).pressed(soft == yes)
+    ($$(if yes: cstring"soft" else: "hard")).on("click", proc(e: Ev) =
+      soft = yes
+      keep("soft", if yes: cstring"yes" else: "no")
+      ($$"soft").pressed(soft)
+      ($$"hard").pressed(not soft)
+      layout()
+      start()
+      redraw())
+srcE.whenSeen(proc(yes: bool) = srcSeen = yes)
 resE.on("change", proc(e: Ev) = (layout(); start(); redraw()))
 shadesE.on("input", proc(e: Ev) =
   shades = shadesE.value.num
@@ -994,30 +1093,24 @@ for id in Tweaks:
   if saved != "": ($$id).value = saved
   capture id:
     ($$id).on("input", proc(e: Ev) = nudge())
-    ($$id).on("change", proc(e: Ev) = (keep(id, ($$id).value); layout(); start(); redraw()))
+    ($$id).on("change", proc(e: Ev) = (keep(id, ($$id).value); refit()))
 if kept("round") == "yes": mapping.above = false
 if kept("base") == "no": ($$"base").checked = false
 ($$"base").on("change", proc(e: Ev) =
   keep("base", if ($$"base").checked: cstring"yes" else: "no")
-  layout()
-  start()
-  redraw())
+  refit())
 ($$"reset").on("click", proc(e: Ev) =
   for id in Tweaks:
     ($$id).value = ($$id).defaultValue
     keep(id, "")
-  layout()
-  start()
-  redraw())
+  refit())
 for above in [false, true]:
   capture above:
     ($$(if above: cstring"over" else: "round")).on("click", proc(e: Ev) =
       mapping.above = above
       fromAbove = above
       keep("round", if above: cstring"no" else: "yes")
-      layout()
-      start()
-      redraw())
+      refit())
     ($$(if above: cstring"top" else: "side")).on("click", proc(e: Ev) =
       fromAbove = above
       measure()
@@ -1117,9 +1210,7 @@ proc useMap(yes: bool) =
   ($$"byCamera").pressed(trust)
   ($$"bySliders").pressed(not trust)
   if wound:
-    layout()
-    start()
-    redraw()
+    refit()
 
 proc saveMap(): string =
   ## Four whole numbers a light, for this browser and for the controller.
@@ -1259,7 +1350,7 @@ for s in 0 ..< Strings.len:
     if was != "": ($$id).value = was
     capture id:
       ($$id).on("input", proc(e: Ev) = nudge())
-      ($$id).on("change", proc(e: Ev) = (keep(id, ($$id).value); layout(); start(); redraw()))
+      ($$id).on("change", proc(e: Ev) = (keep(id, ($$id).value); refit()))
 
 proc settle(r: Route) =
   route = r
