@@ -42,13 +42,14 @@ jobs:
       env:
         PLATFORMIO_BUILD_FLAGS: -D USERMOD_DREAMBOX
       run: pio run -e esp32dev
-    - name: How big is it?
+    - name: Compare it with the official firmware
       run: |
-        ls -l build_output/release/
-        test $(stat -c %s build_output/release/WLED_0.15.4_ESP32.bin) -lt 1572864     # must fit its slot
-        mv build_output/release/WLED_0.15.4_ESP32.bin WLED_0.15.4_ESP32_dreambox.bin
-        sha256sum WLED_0.15.4_ESP32_dreambox.bin
+        mkdir zip
+        mv build_output/release/WLED_0.15.4_ESP32.bin zip/WLED_0.15.4_ESP32_dreambox.bin
+        curl -sSfL -o zip/WLED_0.15.4_ESP32_official.bin https://github.com/wled/WLED/releases/download/v0.15.4/WLED_0.15.4_ESP32.bin
+        python3 usermods/dreambox/test/compare.py zip/WLED_0.15.4_ESP32_dreambox.bin zip/WLED_0.15.4_ESP32_official.bin
+        sha256sum zip/*
     - uses: actions/upload-artifact@v4
       with:
         name: WLED_0.15.4_ESP32_dreambox
-        path: WLED_0.15.4_ESP32_dreambox.bin
+        path: zip/
