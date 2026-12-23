@@ -94,9 +94,21 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <p class="soft">Broadcasting stops when this page is in the background, and carries on when you come back. Have it open in one place at a time.</p>
 </div>
 <p id="nobridge" class="soft">This copy can't reach your lights, because a secure web page isn't allowed to talk to a plain device at home. Put dreambox.htm on the WLED controller itself: open its address followed by /edit, upload the file, then open its address followed by /dreambox.htm.</p>
+<h2>Record a loop</h2>
+<p>Records what's on the panel into a small file that WLED 16 can play by itself, with no new firmware. A video is recorded once through, from the start.</p>
+<div><label class="lab" for="longest"><span>At most</span><span id="longestV">20 seconds</span></label><input type="range" id="longest" min="5" max="60" step="5" value="20"></div>
+<div class="row"><button id="tape">Record</button></div>
+<p id="tapeSay" class="soft"></p>
+<div id="taped" hidden>
+<div class="row"><button id="again" aria-pressed="false">Play it back</button></div>
+<div id="keepLoop" hidden>
+<div class="row"><input id="loop" type="text" placeholder="clock" aria-label="Name for this loop" maxlength="24" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="putLoop">Put the loop on the tree</button></div>
+<p id="putSay" class="soft" aria-live="polite"></p>
+</div>
+</div>
 <div id="safe" hidden>
 <h2>Leave it dreaming</h2>
-<p>Puts this dream on the controller itself, in the colours you see now. It needs the Dreambox version of WLED. Set the memory below: 48 KB is a good size.</p>
+<p>Puts the dream itself on the controller, so it never repeats, in the colours you see now. It needs the Dreambox version of WLED. Set the memory below: 48 KB is a good size.</p>
 <div class="row"><input id="dream" type="text" placeholder="sea" aria-label="Name for this dream" maxlength="24" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="install">Put it on the tree</button></div>
 <p id="installed" class="soft" aria-live="polite"></p>
 <h2>Keep your WLED safe</h2>

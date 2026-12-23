@@ -1,6 +1,6 @@
 ## The browser front end: buttons, video in, pixels out. The box itself is in dreambox.nim.
 import std/[algorithm, math, strutils, sugar]
-import dreambox, dither, scenes, palette, tree, packets, player, seed
+import dreambox, dither, scenes, palette, tree, packets, player, seed, gif
 
 # --- the few bits of the browser it needs ---
 
@@ -72,29 +72,34 @@ proc tellWled(json: cstring, done: proc(trouble: cstring)) {.importjs: """
   ((json, done) => fetch('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: json, keepalive: true, signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined})
     .then(r => done(r.ok ? '' : 'error ' + r.status), () => done('no answer')))(#, #)""".}
-proc probe(done: proc(version: float, arch, about: cstring)) {.importjs: """
+proc probe(done: proc(version: float, arch, about: cstring, freeKB: int)) {.importjs: """
   (done => fetch('/json/info').then(r => r.json())
-    .then(i => done(parseFloat(i.ver) || 0, i.arch || '', 'WLED ' + i.ver + (i.release ? ', ' + i.release : '') + (i.brand && i.brand !== 'WLED' ? ', ' + i.brand : '')), () => done(-1, '', '')))(#)""".}
+    .then(i => done(parseFloat(i.ver) || 0, i.arch || '', 'WLED ' + i.ver + (i.release ? ', ' + i.release : '') + (i.brand && i.brand !== 'WLED' ? ', ' + i.brand : ''), i.fs ? i.fs.t - i.fs.u : 0), () => done(-1, '', '', 0)))(#)""".}
 proc open(heard: proc()): Socket {.importjs: """
   (heard => {const s = new WebSocket('ws://' + location.host + '/ws'); s.onmessage = e => {if (e.data === 'pong') heard()}; return s})(#)""".}
 proc send(s: Socket, m: Message) {.importjs: "#.send(#)".}
 proc send(s: Socket, b: cstring) {.importjs: "#.send(#)".}
-proc install(name: cstring, file: Raw, done: proc(news: cstring)) {.importjs: """
-  (async (name, file, done) => {
+proc install(name: cstring, file: Raw, effect, missing, success: cstring, done: proc(news: cstring)) {.importjs: """
+  (async (name, file, effect, missing, success, done) => {
+    const rest = ms => new Promise(r => setTimeout(r, ms));
+    const state = s => fetch('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(s)});
     try {
+      const effects = await (await fetch('/json/effects')).json();
+      const fx = effects.findIndex(e => e.split('@')[0] === effect);
+      if (fx >= 0) {await state({seg: {id: 0, fx: 0}}); await rest(500)}      // let go of any old file first
       const form = new FormData();
-      form.append('data', new Blob([file]), name + '.drm');
+      form.append('data', new Blob([file]), name);
       const sent = await fetch('/upload', {method: 'POST', body: form});
       if (!sent.ok) return done('WLED refused the file: ' + await sent.text());
-      const effects = await (await fetch('/json/effects')).json();
-      const fx = effects.findIndex(e => e.split('@')[0] === 'Dreambox');
-      if (fx < 0) return done(name + '.drm is on the controller, but this WLED has no Dreambox effect yet.');
-      await new Promise(r => setTimeout(r, 500));
-      await fetch('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({on: true, seg: {id: 0, frz: false, fx, sx: 128, n: name}})});
-      done('The tree is dreaming ' + name + ' by itself. You can close this page.');
+      const list = await fetch('/edit?func=list').then(r => r.json()).catch(() => []);
+      const there = list.find(f => f.name.replace('/', '') === name);
+      if (there && there.size !== file.length) return done('Only part of ' + name + ' arrived. The controller may be full: delete something at /edit.');
+      if (fx < 0) return done(missing);
+      await rest(500);
+      await state({on: true, seg: {id: 0, frz: false, fx, sx: 128, ix: 0, n: effect === 'Image' ? name : name.split('.')[0]}});
+      done(success);
     } catch (e) { done('That did not get through: ' + e.message); }
-  })(#, #, #)""".}
+  })(@)""".}
 proc search(done: proc(names, addresses: seq[cstring])) {.importjs: """
   (done => fetch('/wleds').then(r => r.json())
     .then(l => done(l.map(w => w.name), l.map(w => w.address)), () => done([], [])))(#)""".}
@@ -103,6 +108,8 @@ proc kept(id: cstring): cstring {.importjs: "((k) => {try {return localStorage.g
 proc newCanvas(): El {.importjs: "document.createElement('canvas')".}
 proc every(f: proc(), ms: int): Timer {.importjs: "setInterval(#, #)".}
 proc stop(t: Timer) {.importjs: "clearInterval(#)".}
+proc rewind(v: El) {.importjs: "#.currentTime = 0".}
+proc time(v: El): float {.importjs: "#.currentTime".}
 proc clock(): float {.importjs: "performance.now()".}
 proc hidden(): bool {.importjs: "(document.hidden)".}
 proc wantsStill(): bool {.importjs: "matchMedia('(prefers-reduced-motion:reduce)').matches".}
@@ -182,6 +189,13 @@ var
   soloName = ""
   soloLast, soloNext: Frame
   steppedAt = 0.0
+  taping, replaying = false     # recording a loop, or playing it back
+  tape: seq[Bytes]              # three bytes a light, in string order
+  tapeAt: seq[float]            # when each frame was, in ms
+  clipAt = 0.0                  # how far through the clip, in seconds
+  loop: Loop
+  loopFile: Bytes
+  roomKB = 400                  # the biggest file to make
   copySeen = 0                  # how much the box knew when it was made
   show: Show
   ramp: Ramp
@@ -340,9 +354,8 @@ proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardab
   c.plot(img, lit)
   lit
 
-proc bytes(lit: seq[Colour]): Bytes =
+proc bytes(lit: seq[Colour]; linear: bool): Bytes =
   let
-    linear = ($$"linear").checked
     fromBase = wound and ($$"base").checked
   result = newSeq[uint8](lit.len * 3)
   for i in 0 ..< lit.len:
@@ -350,6 +363,8 @@ proc bytes(lit: seq[Colour]): Bytes =
     for j in 0 .. 2:
       let v = colour[j] / 255
       result[i * 3 + j] = uint8(int(255 * (if linear: pow(v, 2.2) else: v) + 0.5))
+
+proc bytes(lit: seq[Colour]): Bytes = lit.bytes(($$"linear").checked)
 
 proc air(text: string) = ($$"air").textContent = cstring(text)
 
@@ -470,6 +485,7 @@ proc glide() =
   timer = every(nudge, 50)
 
 proc preview(yes: bool)
+proc stopTape()
 
 proc makeCopy() =
   ## Pack the dream into a file, colours and all, and play it from there.
@@ -516,6 +532,78 @@ proc tick() =
   if not cableOut: paint(srcC, srcI, last)
   tell()
 
+# --- recording a loop ---
+
+proc tapeSay(text: string) = ($$"tapeSay").textContent = cstring(text)
+
+proc replay(yes: bool) =
+  replaying = yes
+  ($$"again").pressed(yes)
+
+proc cut() =
+  ## Stop recording, and make the file. If it's too big, drop frames.
+  taping = false
+  ($$"tape").textContent = "Record"
+  if tape.len < 2: return
+  var delays: seq[int]
+  for i in 0 ..< tape.len:                          # rounding must not add up
+    let ends = if i + 1 < tape.len: tapeAt[i + 1] else: tapeAt[i] + 40
+    delays.add max(2, int(ends / 10 + 0.5) - int(tapeAt[i] / 10 + 0.5))
+  let (w, h) = if wound: sides(shape.len) else: (picture.w, picture.h)
+  for step in 1 .. 4:
+    let (frames, holds) = tape.thin(delays, step)
+    loop = initLoop(frames, holds, w, h)
+    loopFile = loop.gif
+    if loopFile.len <= roomKB * 1000: break
+  let seconds = (tapeAt[^1] - tapeAt[0]) / 1000
+  tape = @[]
+  tapeAt = @[]
+  ($$"taped").hidden = false
+  tapeSay formatFloat(seconds, ffDecimal, 1) & " seconds, " & $loop.frames.len & " frames, " &
+    $((loopFile.len + 999) div 1000) & " KB" &
+    (if loopFile.len > roomKB * 1000: ". That's too big for the controller: record less." else: ".")
+  replay true
+  steppedAt = clock()
+
+proc stopTape() =
+  ## The page is starting over.
+  if taping:
+    taping = false
+    ($$"tape").textContent = "Record"
+    tapeSay ""
+  if replaying: replay false
+
+proc record() =
+  ## Called after every frame that's drawn.
+  if not taping: return
+  let looped = source == FromVideo and vid.time < clipAt
+  clipAt = vid.time
+  if not looped:
+    tape.add held.bytes(linear = false)
+    tapeAt.add clock()
+  let gone = clock() - tapeAt[0]
+  if looped or gone > ($$"longest").value.num.float * 1000: cut()
+  else: tapeSay "Recording: " & $int(gone / 1000) & " seconds."
+
+proc playLoop() =
+  ## The recording, from the file's own palette, as WLED would show it.
+  var total = 0
+  for d in loop.delays: total += d
+  var
+    at = int((clock() - steppedAt) / 10) mod total
+    i = 0
+  while at >= loop.delays[i]:
+    at -= loop.delays[i]
+    inc i
+  let frame = loop.frames[i]
+  var lit = newSeq[Colour](frame.len)
+  for k, v in frame:
+    let to = if wound and ($$"base").checked: frame.len - 1 - k else: k
+    for j in 0 .. 2: lit[to][j] = loop.palette[v][j].float
+  outC.plot(outI, lit)
+  held = lit
+  broadcast held
+
 # --- controls ---
 
 proc swatches() =
@@ -553,6 +641,7 @@ proc cable() =
 
 proc start() =                                      # forget everything, watch again
   if previewing: preview(false)
+  stopTape()
   box = newBox(shape, if where == Before: shades else: MaxLevels)
   copySeen = 0
   primed = false
@@ -636,6 +725,7 @@ proc layout() =                                     # after a change of size or 
   shown = last
   debt = @[]
   shelf = @[]                                       # made for the old shape
+  ($$"taped").hidden = true
   glow = newSeq[Colour](shape.len)
   real = glow
   grab.width = w
@@ -654,6 +744,7 @@ proc layout() =                                     # after a change of size or 
   dots()
 
 proc run(yes: bool) =
+  stopTape()
   running = yes
   ($$"play").textContent = if yes: "Pause" else: "Play"
   cable()
@@ -708,7 +799,7 @@ vid.on("error", proc(e: Ev) =
     choose(FromFire)
     run(false)
     say.textContent = "This browser can't play that clip. Try an MP4.")
-mixE.on("input", proc(e: Ev) = (touched = true; cable()))
+mixE.on("input", proc(e: Ev) = (touched = true; stopTape(); cable()))
 panelE.on("pointerdown", proc(e: Ev) =              # throw in some light
   let
     r = outE.rect
@@ -811,11 +902,13 @@ proc settle(r: Route) =
   ($$"nobridge").hidden = r != Nowhere
   ($$"where-to").hidden = r != Bridge
 if served():                                        # who gave us this page?
-  probe do (version: float, arch, about: cstring):
+  probe do (version: float, arch, about: cstring, freeKB: int):
     if version < 0: settle(Bridge)
     else:
       small = arch == "esp8266"
       ($$"safe").hidden = false
+      ($$"keepLoop").hidden = false
+      roomKB = clamp(freeKB - 100, 0, 400)          # and leave room for its settings
       ($$"about").textContent = about
       settle(if version >= 16: Pixels else: Text)
       if route == Text: ($$"linear").checked = false    # that way WLED corrects them
@@ -834,22 +927,63 @@ if served():                                        # who gave us this page?
   if not sending: handBack()
   ($$"send").pressed(sending)
   ($$"air").textContent = if sending: "Connecting." else: "Not sending.")
-($$"install").on("click", proc(e: Ev) =
-  var name = ""
-  for c in $($$"dream").value:                      # a safe file name
-    if c in {'a'..'z', '0'..'9', '-'}: name.add c
-    elif c in {'A'..'Z'}: name.add c.toLowerAscii
-  if name == "" or warming or box.seen < 100:
-    ($$"installed").textContent = "Give it a name, and let it watch for a while first."
-    return
-  makeCopy()
-  if sending:                                       # the tree can't do both
+proc safeName(id: cstring): string =
+  for c in $($$id).value:
+    if c in {'a'..'z', '0'..'9', '-'}: result.add c
+    elif c in {'A'..'Z'}: result.add c.toLowerAscii
+
+proc stopSending() =
+  ## The tree can't take our frames and play by itself too.
+  if sending:
     sending = false
     handBack()
     ($$"send").pressed(false)
     air "Not sending."
+
+($$"install").on("click", proc(e: Ev) =
+  let name = safeName("dream")
+  if name == "" or warming or box.seen < 100:
+    ($$"installed").textContent = "Give it a name, and let it watch for a while first."
+    return
+  makeCopy()
+  stopSending()
   ($$"installed").textContent = "Uploading."
-  install(cstring(name), copy.raw) do (news: cstring): ($$"installed").textContent = news)
+  install(cstring(name & ".drm"), copy.raw, "Dreambox",
+          cstring(name & ".drm is on the controller, but this WLED has no Dreambox effect yet."),
+          cstring("The tree is dreaming " & name & " by itself. You can close this page.")) do (news: cstring):
+    ($$"installed").textContent = news)
+($$"tape").on("click", proc(e: Ev) =
+  if taping:
+    cut()
+    return
+  if previewing: preview(false)
+  run(true)
+  if source == FromVideo and dreaming() < 100: vid.rewind()
+  clipAt = 0
+  tape = @[]
+  tapeAt = @[]
+  taping = true
+  ($$"tape").textContent = "Stop")
+($$"again").on("click", proc(e: Ev) =
+  if previewing: preview(false)
+  steppedAt = clock()
+  replay(not replaying))
+($$"longest").on("input", proc(e: Ev) =
+  ($$"longestV").textContent = cstring($($$"longest").value & " seconds"))
+($$"putLoop").on("click", proc(e: Ev) =
+  let name = safeName("loop")
+  if name == "":
+    ($$"putSay").textContent = "Give it a name first."
+    return
+  if loopFile.len > roomKB * 1000:
+    ($$"putSay").textContent = "It's too big for the space left. Record less, or delete something at /edit."
+    return
+  stopSending()
+  ($$"putSay").textContent = "Uploading."
+  install(cstring(name & ".gif"), loopFile.raw, "Image",
+          "The file is on the controller, but this WLED has no Image effect to play it.",
+          cstring("The tree is playing " & name & " by itself. You can close this page. To keep it after a power cut, save it as a preset in WLED.")) do (news: cstring):
+    ($$"putSay").textContent = news)
 for tight in [false, true]:
   capture tight:
     ($$(if tight: cstring"tight" else: "roomy")).on("click", proc(e: Ev) =
@@ -921,9 +1055,13 @@ proc preview(yes: bool) =
   ($$"preview").textContent = if yes: "Back to the page" else: "Preview it by itself"
 
 proc frame() =
-  if previewing:
+  if previewing: return
+  if replaying:
+    if not hidden(): playLoop()
     return
-  if running and not hidden(): tick()
+  if running and not hidden():
+    tick()
+    record()
   else: broadcast held                              # or WLED would give up on us
 discard every(frame, 40)
 discard every(proc() = (if previewing and not hidden(): firmware()), 24)    # WLED's own pace: 42 a second
@@ -931,6 +1069,7 @@ discard every(proc() = (if previewing and not hidden(): firmware()), 24)    # WL
   if previewing:
     preview(false)
     return
+  stopTape()
   if warming or box.seen < 100:
     ($$"previewSay").textContent = "Let it watch for a moment first."
     return
