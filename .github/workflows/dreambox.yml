@@ -1,0 +1,54 @@
+name: Dreambox firmware
+
+# WLED 0.15.4 plus one effect, for a classic ESP32. Same settings, partitions
+# and release name as the official ESP32 build, so it updates over it and back.
+
+on:
+  push:
+    branches: [dreambox]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '20.x'
+        cache: npm
+    - run: npm ci
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        cache: pip
+    - run: pip install -r requirements.txt
+    - name: Test the dream engine, as 32-bit code
+      run: |
+        sudo apt-get update -q && sudo apt-get install -qy g++-multilib
+        cd usermods/dreambox/test
+        g++ -m32 -msse2 -mfpmath=sse -std=c++11 -O2 -w -fsanitize=address,undefined -ffp-contract=off -I../../../lib/dreambox/src test.cpp ../../../lib/dreambox/src/*.cpp -o test
+        for dream in tree panel; do gunzip -k $dream.*.gz && ./test $dream.drm $dream.frames; done
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.platformio/.cache
+          ~/.buildcache
+        key: dreambox-${{ hashFiles('platformio.ini') }}
+    - name: Build
+      env:
+        PLATFORMIO_BUILD_FLAGS: -D USERMOD_DREAMBOX
+      run: pio run -e esp32dev
+    - name: How big is it?
+      run: |
+        ls -l build_output/release/
+        test $(stat -c %s build_output/release/WLED_0.15.4_ESP32.bin) -lt 1572864     # must fit its slot
+        mv build_output/release/WLED_0.15.4_ESP32.bin WLED_0.15.4_ESP32_dreambox.bin
+        sha256sum WLED_0.15.4_ESP32_dreambox.bin
+    - uses: actions/upload-artifact@v4
+      with:
+        name: WLED_0.15.4_ESP32_dreambox
+        path: WLED_0.15.4_ESP32_dreambox.bin

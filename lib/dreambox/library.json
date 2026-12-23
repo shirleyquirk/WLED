@@ -1,0 +1,8 @@
+{
+  "name": "dreambox",
+  "version": "1.0.0",
+  "description": "Plays dreambox files. C++ generated from Nim.",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": { "flags": "-w" }
+}
