@@ -56,9 +56,11 @@ lights is caught. That's what the sliders are for.
 - **Never assume `play()` worked.** The page used to ask once. If a phone refused,
   forgot, or undid that, it stuck: "Waiting for the video", or frozen on the first
   frame in the clip's colours. It came and went, on the first iPhone, and survived
-  a morning of swapping builds. We never saw which of those the phone does, but
-  `test/page` does each on purpose, and two freeze build 20 just so. `footage.nim`
-  now keeps asking until the picture moves, and can tell you what happened.
+  a morning of swapping builds. Later that morning it also showed one frame and
+  then black, and said it couldn't play a clip that it played a moment later.
+  `test/page` does all of those on purpose, and at random, and build 20 sticks just
+  so. `footage.nim` keeps asking until the picture moves, opens it again if it
+  doesn't, and can tell you what happened.
 - A page served by the controller is http, so it can't use the camera, or decode
   GIFs with `ImageDecoder`. Hence filming with the camera app, and `giffile.nim`.
 

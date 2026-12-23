@@ -31,3 +31,7 @@ that goes into the firmware.
 The idea is Shannon's 1948 trick for imitating English, counting what follows
 what and rolling dice, applied to lights and their neighbours. This usermod was
 written by an AI, Claude, with Benjamin Shirley-Quirk.
+
+`test/page/` tests the page: `test_page.py` in browsers made to misbehave, and
+`test_iphone.py` in Safari on a simulated iPhone. Its two video clips are in the
+public domain.

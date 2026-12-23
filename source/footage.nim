@@ -32,6 +32,8 @@ var
   opening = false                 # it hasn't reached the player yet
   wanted = false                  # it should be playing
   since, asked, moved, was = 0.0
+  dark = 0.0                      # when it went pitch black, after showing something
+  lit = false                     # it has shown something
   reopened = 0
   events: seq[string]
   sized, bad: proc()
@@ -55,22 +57,34 @@ proc ask() =
   asked = clock()
   v.play(proc(why: cstring) = note $why)
 
+proc again(why: string) =
+  inc reopened
+  dark = 0
+  note why & ", so opened again"
+  v.src = address
+  ask()
+
 proc tend() =
   if opening or isGif() or address == "" or hidden(): return
   if not wanted:
     if not v.paused: v.pause()
     return
   let now = clock()
-  if v.time != was:
+  if dark > 0 and now - dark > Patience and reopened < 3: again "went black"
+  elif v.time != was:
     if stuck(): note "moving"
     was = v.time
     moved = now
   elif now - moved > Reopen * float(reopened + 1) and reopened < 3:
-    inc reopened
-    note "opened again"
-    v.src = address
-    ask()
+    again "not moving"
   elif v.paused and now - asked > 400: ask()
+
+proc saw*(brightest: int) =
+  ## Tell it how bright the last picture was, 0..255. Phones have been seen to
+  ## show one frame and then nothing but black, while saying all is well.
+  if brightest > 24: lit = true
+  if brightest > 0 or not lit: dark = 0
+  elif dark == 0: dark = clock()
 
 proc want*(yes: bool) =
   if yes and not wanted: moved = clock()
@@ -112,6 +126,8 @@ proc open*(f: Picked; done: proc(ok: bool)) =
   since = clock()
   events = @[]
   reopened = 0
+  dark = 0
+  lit = false
   note "picked " & $f.kind & " " & $(f.bytes div 1000) & " KB"
   f.inMemory do (url: cstring):
     address = url
@@ -156,7 +172,8 @@ proc begin*(player: El; onSize, onBad: proc()) =
   v.on("error", proc(e: Ev) =
     if address == "" or isGif(): return
     note "error " & $v.error
-    if v.error == 4 or reopened >= 3: bad())
+    if reopened >= 3: bad()                        # it often works the second time
+    else: again "error")
   onHide(proc() = note(if hidden(): "page hidden" else: "page back"))
   onTap(proc() = (if wanted and not opening and not isGif() and v.paused and not stuck(): ask()))
   discard every(tend, 250)
