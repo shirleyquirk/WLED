@@ -181,27 +181,31 @@ func cover*(lay: Lay; pic: Picture; m: Mapping; dst: var Light) =
 
 type Sight* = object
   ## What one light sees of a grid of soft dots: the four around it.
+  at*: (float, float)            # where it looks, 0..1 across and down
   dot*: array[4, int]             # or Off, all four, for a dark light
   share*: array[4, float]         # adding up to 1
 
+func between*(at: float; most: int; soft: float): (int, int, float) =
+  ## The two dots either side of a place 0..1 along a row of them, and how far
+  ## it is from one to the other. `soft` is how much of the way is spent fading:
+  ## 1 = all of it.
+  let
+    x = clamp(fold(at) * most.float - 0.5, 0.0, most.float - 1)
+    first = int(x)
+  (first, min(most - 1, first + 1), clamp((x - first.float - 0.5) / max(soft, 0.02) + 0.5, 0.0, 1.0))
+
 func sights*(lay: Lay; m: Mapping; w, h: int; soft: float): seq[Sight] =
-  ## For dreaming on a square grid and then laying that on the tree. `soft` is
-  ## how much of the way from one dot to the next is spent fading: 1 = all of it.
-  func between(at: float; most: int): (int, int, float) =
-    let
-      x = clamp(fold(at) * most.float - 0.5, 0.0, most.float - 1)
-      first = int(x)
-    (first, min(most - 1, first + 1), clamp((x - first.float - 0.5) / max(soft, 0.02) + 0.5, 0.0, 1.0))
+  ## For dreaming on a square grid and then laying that on the tree.
   for spot in lay.spots:
     if not spot.on:
       result.add Sight(dot: [Off, Off, Off, Off])
       continue
     let
       (u, v) = lay.place(spot, m, w.float, h.float)
-      (x0, x1, fx) = between(u, w)
-      (y0, y1, fy) = between(v, h)
-    result.add Sight(dot: [y0 * w + x0, y0 * w + x1, y1 * w + x0, y1 * w + x1],
-                    share: [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy])
+      (x0, x1, fx) = between(u, w, soft)
+      (y0, y1, fy) = between(v, h, soft)
+    result.add Sight(at: (fold(u), fold(v)), dot: [y0 * w + x0, y0 * w + x1, y1 * w + x0, y1 * w + x1],
+                     share: [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy])
 
 func nearest*(l: Sight): int =
   ## For a player that can't blend.

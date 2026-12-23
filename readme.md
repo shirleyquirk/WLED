@@ -34,6 +34,8 @@ written by an AI, Claude, with Benjamin Shirley-Quirk.
 
 `test/page/` tests the page: `test_page.py` in browsers made to misbehave,
 `test_send.py` with a WLED that is slow to answer, `test_pairs.py` with one thing
-started in the middle of another, `speed.py` to see where the time goes, and
+started in the middle of another, `test_loops.py` with loops
+recorded and opened again, `test_map.py` with films of a pretend tree, `speed.py` to
+see where the time goes, and
 `test_iphone.py` in Safari on a simulated iPhone. Its two video clips are in the
 public domain.

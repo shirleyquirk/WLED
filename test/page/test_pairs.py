@@ -20,7 +20,7 @@ CLOCK, TAKEDOWN, BALL = (os.path.join(HERE, "clips", c) for c in ("clock.mp4", "
 SET = "([id, v]) => {const e = document.getElementById(id); e.value = v; for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, {bubbles: true}))}"
 
 PRESS = ["fire", "sea", "play", "noise", "flat", "wound", "negative", "faithful", "tape", "again", "keepOn", "preview",
-         "tight", "roomy", "send", "blink", "byCamera", "bySliders", "line", "own", "another", "soft", "hard", "over", "round", "#how [value=floyd]"]
+         "tight", "roomy", "send", "blink", "byCamera", "bySliders", "line", "own", "another", "soft", "hard", "asGrid", "asTree", "over", "round", "#how [value=floyd]"]
 SLIDE = {"mix": "50", "clump": "5", "off0a": "90", "budget": "20", "grid": "16", "blur": "30", "zoom": "150", "sh": "3"}
 
 failed = False
