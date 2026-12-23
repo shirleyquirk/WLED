@@ -1,0 +1,71 @@
+name: Dreambox page
+
+# Builds the page from its Nim, then opens videos in it with browsers that
+# misbehave on purpose, and with Safari on a simulated iPhone.
+
+on:
+  push:
+    branches: [dreambox-16]
+    paths:
+      - 'usermods/dreambox/source/**'
+      - 'usermods/dreambox/test/page/**'
+      - '.github/workflows/dreambox-page.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  page:
+    name: Build, and test in Chrome and WebKit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0      # its build number counts commits
+      - name: Build the page
+        working-directory: usermods/dreambox/source
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy nim gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+          npm install -g terser
+          nim build.nims
+          cp index.html ../test/page/dreambox.htm
+      - name: Build one from before the video module, to compare
+        run: |
+          git worktree add /tmp/old 0fb7fb9 && cd /tmp/old && nim build.nims
+          cp index.html $GITHUB_WORKSPACE/usermods/dreambox/test/page/old.htm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dreambox-page
+          path: usermods/dreambox/test/page/*.htm
+      - name: Test it
+        working-directory: usermods/dreambox/test/page
+        run: |
+          pip install --break-system-packages -q playwright
+          python3 -m playwright install --with-deps webkit
+          python3 test_page.py dreambox.htm chrome webkit
+
+  iphone:
+    name: Safari on a simulated iPhone
+    needs: page
+    if: always()
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dreambox-page
+          path: usermods/dreambox/test/page
+      - name: Start an iPhone
+        run: |
+          pip3 install --break-system-packages -q selenium
+          sudo safaridriver --enable
+          PHONE=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone 1[5-9][^(]*\([0-9A-F-]{36}' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot $PHONE && xcrun simctl bootstatus $PHONE -b
+      - name: The old page
+        working-directory: usermods/dreambox/test/page
+        continue-on-error: true
+        run: python3 test_iphone.py old.htm 5
+      - name: This page
+        working-directory: usermods/dreambox/test/page
+        run: python3 test_iphone.py dreambox.htm 5

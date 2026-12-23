@@ -1,231 +1,8 @@
 ## The browser front end: buttons, video in, pixels out. The box itself is in dreambox.nim.
 import std/[algorithm, math, strutils, sugar]
+import browser, footage
 import dreambox, dither, scenes, palette, lay, tree, packets, player, seed, gif, giffile, stage,
        blink, survey, tape
-
-# --- the few bits of the browser it needs ---
-
-type
-  Style {.importc.} = ref object
-    opacity: cstring
-  Rect {.importc.} = ref object
-    left, top, width, height: float
-  Raw {.importc.} = ref object
-  Socket {.importc.} = ref object
-    readyState, bufferedAmount: int
-  Image {.importc.} = ref object
-    data: Raw
-  Canvas {.importc.} = ref object
-    imageSmoothingEnabled: bool
-  File {.importc.} = ref object
-  Files {.importc.} = ref object
-  El {.importc.} = ref object
-    value, defaultValue, textContent, src: cstring
-    checked, hidden: bool
-    width, height, clientWidth, readyState, videoWidth, videoHeight: int
-    style: Style
-    files: Files
-  Ev {.importc.} = ref object
-    target: El
-    clientX, clientY: float
-  Timer {.importc.} = ref object
-
-proc `$$`(id: cstring): El {.importjs: "document.getElementById(#)".}
-proc all(e: El, css: cstring): seq[El] {.importjs: "Array.from(#.querySelectorAll(#))".}
-proc on(e: El, name: cstring, f: proc(e: Ev)) {.importjs: "#.addEventListener(#, #)".}
-proc close(s: Socket) {.importjs: "#.close()".}
-proc onHide(f: proc()) {.importjs: "document.addEventListener('visibilitychange', #)".}
-proc onLeave(f: proc()) {.importjs: "addEventListener('pagehide', #)".}
-proc onResize(f: proc()) {.importjs: "addEventListener('resize', #)".}
-proc click(e: El) {.importjs: "#.click()".}
-proc pressed(e: El, yes: bool) {.importjs: "#.setAttribute('aria-pressed', #)".}
-proc toggle(e: El, class: cstring, yes: bool) {.importjs: "#.classList.toggle(#, #)".}
-proc setVar(e: El, name: cstring, v: int) {.importjs: "#.style.setProperty(#, #)".}
-proc rect(e: El): Rect {.importjs: "#.getBoundingClientRect()".}
-proc canvas(e: El): Canvas {.importjs: "#.getContext('2d', {willReadFrequently: true})".}
-proc image(c: Canvas, w, h: int): Image {.importjs: "#.createImageData(@)".}
-proc put(c: Canvas, i: Image) {.importjs: "#.putImageData(#, 0, 0)".}
-proc get(c: Canvas, w, h: int): Image {.importjs: "#.getImageData(0, 0, #, #)".}
-proc draw(c: Canvas, v: El, sx, sy, sw, sh: float, w, h: int) {.importjs: "#.drawImage(#, #, #, #, #, 0, 0, #, #)".}
-proc `[]`(b: Raw, i: int): int {.importjs: "#[#]".}
-proc `[]=`(b: Raw, i: int, v: float) {.importjs: "#[#] = #".}
-proc first(f: Files): File {.importjs: "(#[0] || null)".}
-proc url(f: File): cstring {.importjs: "URL.createObjectURL(#)".}
-proc isGif(f: File): bool {.importjs: "(#.type === 'image/gif')".}
-proc name(f: File): cstring {.importjs: "(#.name)".}
-proc all(f: Files): seq[File] {.importjs: "Array.from(#)".}
-proc fillWith(i: Image, b: Bytes) {.importjs: "#.data.set(#)".}
-proc revoke(u: cstring) {.importjs: "URL.revokeObjectURL(#)".}
-proc play(v: El) {.importjs: "((v) => v.play().then(() => {v.why = ''}, e => {v.why = e.name}))(#)".}
-proc why(v: El): cstring {.importjs: "(#.why || '')".}
-proc paused(v: El): bool {.importjs: "#.paused".}
-proc inMemory(f: File, done: proc(url: cstring)) {.importjs: """
-  ((f, done) => {
-    // Phones tidy away what you picked, sometimes before it's been read. Keep a copy.
-    const own = () => done(URL.createObjectURL(f));
-    if (f.size > 150e6) return own();
-    f.arrayBuffer().then(b => done(URL.createObjectURL(new Blob([b], {type: f.type}))), own);
-  })(#, #)""".}
-proc state(v: El): cstring {.importjs: """
-  (v => ['ready ' + v.readyState, 'network ' + v.networkState, v.paused ? 'paused' : 'playing',
-    v.videoWidth + ' x ' + v.videoHeight, v.why, v.error && 'error ' + v.error.code, window.trouble]
-    .filter(x => x).join(', '))(#)""".}
-proc load(v: El) {.importjs: "#.load()".}
-proc controls(v: El, yes: bool) {.importjs: "#.controls = #".}
-proc onTap(f: proc()) {.importjs: """
-  (f => ['click', 'touchend'].forEach(e => document.addEventListener(e, f, true)))(#)""".}
-proc pause(v: El) {.importjs: "#.pause()".}
-proc fill(e: El, r, g, b: float) {.importjs: "#.style.background = 'rgb(' + [#, #, #].join(' ') + ')'".}
-proc paintStrip(e: El, css: cstring) {.importjs: "#.style.background = #".}
-proc enable(e: El, yes: bool) {.importjs: "#.disabled = !(#)".}
-proc ink(c: Canvas, r, g, b: int) {.importjs: "#.fillStyle = 'rgb(' + [#, #, #].join(' ') + ')'".}
-proc slab(c: Canvas, x, y, w, h: int) {.importjs: "#.fillRect(@)".}
-proc dot(c: Canvas, x, y, r: float) {.importjs: "((c, x, y, r) => {c.beginPath(); c.arc(x, y, r, 0, 7); c.fill()})(#, #, #, #)".}
-proc newBytes(n: int): Raw {.importjs: "new Uint8Array(#)".}
-proc served(): bool {.importjs: "(location.protocol === 'http:')".}
-type Message {.importc.} = ref object               # bytes or text, the socket doesn't mind
-proc raw(b: Bytes): Raw {.importjs: "Uint8Array.from(#)".}
-proc message(b: Raw): Message {.importjs: "(#)".}
-proc message(s: cstring): Message {.importjs: "(#)".}
-proc post(to: cstring, b: Raw, done: proc(trouble: cstring)) {.importjs: """
-  ((to, b, done) => fetch('/lights?to=' + encodeURIComponent(to), {method: 'POST', body: b})
-    .then(async r => done(r.ok ? '' : await r.text()), () => done('The bridge has stopped.')))(#, #, #)""".}
-proc tellWled(json: cstring, done: proc(trouble: cstring)) {.importjs: """
-  ((json, done) => fetch('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: json, keepalive: true, signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined})
-    .then(r => done(r.ok ? '' : 'error ' + r.status), () => done('no answer')))(#, #)""".}
-proc probe(done: proc(version: float, arch, about: cstring, freeKB: int)) {.importjs: """
-  (done => fetch('/json/info').then(r => r.json())
-    .then(i => done(parseFloat(i.ver) || 0, i.arch || '', 'WLED ' + i.ver + (i.release ? ', ' + i.release : '') + (i.brand && i.brand !== 'WLED' ? ', ' + i.brand : '') + (i.u && i.u.Dreambox ? ', Dreambox firmware ' + String(i.u.Dreambox[0]).split(':')[0] : ''), i.fs ? i.fs.t - i.fs.u : 0), () => done(-1, '', '', 0)))(#)""".}
-proc open(heard: proc()): Socket {.importjs: """
-  (heard => {const s = new WebSocket('ws://' + location.host + '/ws'); s.onmessage = e => {if (e.data === 'pong') heard()}; return s})(#)""".}
-proc send(s: Socket, m: Message) {.importjs: "#.send(#)".}
-proc send(s: Socket, b: cstring) {.importjs: "#.send(#)".}
-proc upload(names: seq[cstring], files: seq[Raw], state: cstring, done: proc(trouble: cstring)) {.importjs: """
-  (async (names, files, state, done) => {
-    const rest = ms => new Promise(r => setTimeout(r, ms));
-    const tell = s => fetch('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: s});
-    try {
-      if (state) {await tell('{"seg":{"id":0,"fx":0}}'); await rest(1500)}      // let go of any old file first
-      for (const [i, file] of files.entries()) {
-        const form = new FormData();
-        form.append('data', new Blob([file]), names[i]);
-        const sent = await fetch('/upload', {method: 'POST', body: form});
-        if (!sent.ok) return done('WLED refused ' + names[i] + ': ' + await sent.text());
-        const list = await fetch('/edit?func=list', {cache: 'no-store'}).then(r => r.json()).catch(() => []);
-        const there = list.find(f => f.name.replace('/', '') === names[i]);
-        if (there && there.size !== file.length) return done('Only part of ' + names[i] + ' arrived. The controller may be full: delete something at /edit.');
-      }
-      await rest(500);
-      if (state) await tell(state);
-      done('');
-    } catch (e) { done('That did not get through: ' + e.message); }
-  })(#, #, #, #)""".}
-proc effects(done: proc(names: seq[cstring])) {.importjs: """
-  (done => fetch('/json/effects').then(r => r.json()).then(l => done(l.map(e => e.split(String.fromCharCode(64))[0])), () => done([])))(#)""".}
-type Film {.importc.} = ref object
-proc later(f: proc()) {.importjs: "setTimeout(#, 30)".}
-proc close(f: Film) {.importjs: "#.close()".}
-proc why(f: Film): cstring {.importjs: "(#.why || '')".}
-proc scan(f: File, progress: proc(done: float),
-          done: proc(times: seq[float], small: seq[Bytes], w, h: int, film: Film)) {.importjs: """
-  (async (file, progress, done) => {
-    // Plays a video through at double speed, keeping tiny copies of its frames.
-    const v = document.createElement('video'), 
-      url = URL.createObjectURL(file.size > 150e6 ? file : new Blob([await file.arrayBuffer()], {type: file.type}));
-    v.muted = true; v.playsInline = true; v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.preload = 'auto'; v.src = url;
-    v.className = 'reading'; v.controls = true;      // where it can be seen, and started by hand
-    document.getElementById('panel').append(v);
-    const film = {v, close() {v.pause(); v.remove(); URL.revokeObjectURL(url)}};
-    const times = [], small = [];
-    const until = (name, ms) => new Promise((yes, no) => {
-      v.addEventListener(name, yes, {once: true}); v.addEventListener('error', () => no(v.error || new Error('error')), {once: true}); setTimeout(() => no(new Error('it never loaded')), ms)});
-    try {
-      // An iPhone loads nothing but the size until it's told to play.
-      if (v.readyState < 1) await until('loadedmetadata', 20000);
-      if (!v.videoWidth) throw new Error('no picture in it');
-      const long = Math.max(v.videoWidth, v.videoHeight), most = Math.min(1, 1280 / long);
-      film.w = Math.round(v.videoWidth * most); film.h = Math.round(v.videoHeight * most);
-      const s = 640 / long, w = Math.round(v.videoWidth * s), h = Math.round(v.videoHeight * s), B = 8;
-      const c = document.createElement('canvas'); c.width = w; c.height = h;
-      const g = c.getContext('2d', {willReadFrequently: true}); g.imageSmoothingQuality = 'high';
-      const tw = Math.floor(w / B), th = Math.floor(h / B);
-      const take = t => {
-        if (times.length && t <= times[times.length - 1]) return;
-        g.drawImage(v, 0, 0, w, h);
-        const d = g.getImageData(0, 0, w, h).data, sum = new Uint32Array(tw * th);
-        for (let y = 0; y < th * B; y++) for (let x = 0; x < tw * B; x++) {
-          const i = (y * w + x) * 4; sum[(y / B | 0) * tw + (x / B | 0)] += d[i] + d[i + 1] + d[i + 2]}
-        times.push(t); small.push(Array.from(sum, a => a / (3 * B * B) | 0));
-        progress(Math.min(1, t / v.duration));
-      };
-      const start = () => Promise.race([v.play(), new Promise((_, no) => setTimeout(() => no(new Error('it would not play')), 15000))]);
-      try { await start(); } catch (e) {
-        if (e.name !== 'NotAllowedError') throw e;
-        progress(-1);                               // it wants to be asked by hand
-        await new Promise((yes, no) => {
-          const tap = () => start().then(() => {document.removeEventListener('click', tap, true); yes()}, no);
-          document.addEventListener('click', tap, true)});
-      }
-      v.playbackRate = 2;
-      await new Promise(end => {
-        let over = false; const stop = () => {over = true; end()};
-        v.addEventListener('ended', stop, {once: true});
-        const next = v.requestVideoFrameCallback
-          ? () => v.requestVideoFrameCallback((_, m) => {if (over) return; take(m.mediaTime); if (times[times.length - 1] > 90) stop(); else next()})
-          : () => requestAnimationFrame(() => {if (over) return; take(v.currentTime); next()});
-        next();
-      });
-      v.pause();
-    } catch (e) { film.why = (e && (e.message || e.name || 'code ' + e.code)) || 'unknown'; times.length = 0; }
-    done(times, small, film.w || 0, film.h || 0, film);
-  })(#, #, #)""".}
-proc pictures(f: Film, at: seq[float], each: proc(k: int, grey: seq[int]), done: proc()) {.importjs: """
-  (async (film, at, each, done) => {
-    // The video's picture at each of these times, in grey.
-    const {v, w, h} = film, c = document.createElement('canvas'); c.width = w; c.height = h;
-    const g = c.getContext('2d', {willReadFrequently: true});
-    for (let k = 0; k < at.length; k++) {
-      await new Promise(yes => {
-        let got = 0; const ok = () => {if (++got === 2) yes()};
-        v.addEventListener('seeked', () => {ok(); setTimeout(ok, 120)}, {once: true});
-        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(ok);
-        setTimeout(yes, 3000); v.currentTime = at[k]});
-      g.drawImage(v, 0, 0, w, h);
-      const d = g.getImageData(0, 0, w, h).data, grey = new Array(w * h);
-      for (let i = 0; i < grey.length; i++) grey[i] = (d[i * 4] + 2 * d[i * 4 + 1] + d[i * 4 + 2]) >> 2;
-      each(k, grey);
-    }
-    done();
-  })(#, #, #, #)""".}
-proc toBytes(s: string): Bytes =
-  for c in s: result.add uint8(c)
-proc loops(done: proc(names: seq[cstring])) {.importjs: """
-  (done => fetch('/edit?func=list', {cache: 'no-store'}).then(r => r.json())
-    .then(l => done(l.map(f => f.name.replace('/', '')).filter(n => n.endsWith('.gif') && n !== 'blink.gif').sort()), () => {}))(#)""".}
-proc fetchBytes(path: cstring, done: proc(b: Bytes)) {.importjs: """
-  ((path, done) => fetch(path, {cache: 'no-store'}).then(r => r.ok ? r.arrayBuffer() : new ArrayBuffer(0))
-    .then(b => done(Array.from(new Uint8Array(b))), () => done([])))(#, #)""".}
-proc empty(e: El) {.importjs: "#.replaceChildren()".}
-proc addButton(e: El, value, text: cstring, f: proc(e: Ev)) {.importjs: """
-  ((e, value, text, f) => {const b = document.createElement('button'); b.value = value; b.textContent = text;
-    b.setAttribute('aria-pressed', 'false'); b.addEventListener('click', f); e.append(b)})(@)""".}
-proc search(done: proc(names, addresses: seq[cstring])) {.importjs: """
-  (done => fetch('/wleds').then(r => r.json())
-    .then(l => done(l.map(w => w.name), l.map(w => w.address)), () => done([], [])))(#)""".}
-proc keep(id, value: cstring) {.importjs: "((k, v) => {try {localStorage.setItem('dreambox-' + k, v)} catch {}})(#, #)".}
-proc kept(id: cstring): cstring {.importjs: "((k) => {try {return localStorage.getItem('dreambox-' + k) || ''} catch {return ''}})(#)".}
-proc newCanvas(): El {.importjs: "document.createElement('canvas')".}
-proc every(f: proc(), ms: int): Timer {.importjs: "setInterval(#, #)".}
-proc stop(t: Timer) {.importjs: "clearInterval(#)".}
-proc rewind(v: El) {.importjs: "#.currentTime = 0".}
-proc time(v: El): float {.importjs: "#.currentTime".}
-proc clock(): float {.importjs: "performance.now()".}
-proc hidden(): bool {.importjs: "(document.hidden)".}
-proc wantsStill(): bool {.importjs: "matchMedia('(prefers-reduced-motion:reduce)').matches".}
-proc seed(): uint32 {.importjs: "(Date.now() % 2147483647 + 1)".}
-proc num(s: cstring): int {.importjs: "(+#)".}
-proc pretty(n: int): cstring {.importjs: "#.toLocaleString()".}
 
 # --- state ---
 
@@ -276,7 +53,7 @@ type Dot = object                 # a light as drawn
 
 let
   (outE, srcE, panelE, mixE, say) = ($$"out", $$"src", $$"panel", $$"mix", $$"say")
-  (resE, shadesE, vid) = ($$"res", $$"sh", $$"vid")
+  (resE, shadesE) = ($$"res", $$"sh")
   grab = newCanvas()
 var
   dice = initDice(seed())
@@ -289,7 +66,6 @@ var
   touched = false               # hands on the slider: stop moving it
   fromStatic = false            # static was asked for before it was ready
   primed = false                # has a last frame to compare with
-  clip: cstring = nil
   tint = Palette(hue: 300, turn: 130, chroma: 0.2)
   tinted = false                # a generated palette, or the video's own colours
   mixed: Inks
@@ -308,15 +84,8 @@ var
   spool: Tape                    # three bytes a light, in string order
   tapeClock = 0.0               # its time, in ms: often faster than ours
   keeping = false               # what's being recorded goes straight to the tree
-  film: GifFile                 # a GIF being watched, as browsers won't
-  filmE = newCanvas()
-  filmC: Canvas
-  filmDue = 0.0                 # when its next frame should show
-  clipSince = 0.0               # when it was opened
-  opening = false               # it hasn't reached the player yet
-  filmRounds = 0                # times it has come to its end
   job = Idle                    # preparing videos for the tree by itself
-  jobs: seq[File]
+  jobs: seq[Picked]
   jobSince = 0.0
   jobNews: seq[string]
   imageFx, dreamFx = -1         # the controller's effects that can play these
@@ -377,56 +146,15 @@ proc playing(): bool =
   ## Showing a clip as it is: no box, no palette.
   source in {FromVideo, FromLoop} and faithful and not tinted and dreaming() == 0
 
-proc openFilm(file: Bytes): bool =
-  film = readGif(file)
-  if film.w == 0 or not film.next: return false
-  filmE.width = film.w
-  filmE.height = film.h
-  filmC = filmE.canvas
-  filmDue = clock() + film.delay.float * 10
-  filmRounds = 0
-  true
-
-proc runFilm() =
-  ## Move on to the frame that should be showing now.
-  let now = clock()
-  if now - filmDue > 1000: filmDue = now            # it was paused
-  while filmDue <= now:
-    if not film.next:
-      film.rewind
-      inc filmRounds
-      if not film.next: return
-    filmDue += film.delay.float * 10
-  let img = filmC.image(film.w, film.h)
-  img.fillWith(film.shades)
-  filmC.put(img)
-
-proc isFilm(): bool = film.w > 0
-
-proc clipSize(): (int, int) =
-  if isFilm(): (film.w, film.h) else: (vid.videoWidth, vid.videoHeight)
-
-proc rewindClip() =
-  if isFilm():
-    film.rewind
-    discard film.next
-    filmDue = clock() + film.delay.float * 10
-  else: vid.rewind()
-
-proc clipTime(): float =
-  ## Only good for seeing when it starts again.
-  if isFilm(): -filmRounds.float else: vid.time
-
 proc fromVideo(): bool =
-  if opening: return false
-  if isFilm(): runFilm()
-  elif vid.readyState < 2: return false
+  if not footage.ready(): return false
+  footage.step()
   let
     (w, h) = (picture.w, picture.h)
-    (cw, ch) = clipSize()
+    (cw, ch) = footage.size()
     s = min(cw / w, ch / h)
     (sw, sh) = (w.float * s, h.float * s)
-  grabC.draw((if isFilm(): filmE else: vid), (cw.float - sw) / 2, (ch.float - sh) / 2, sw, sh, w, h)
+  grabC.draw(footage.picture(), (cw.float - sw) / 2, (ch.float - sh) / 2, sw, sh, w, h)
   let px = grabC.get(w, h).data
   var histogram: array[256, int]
   for i in 0 ..< w * h:
@@ -732,16 +460,15 @@ proc broadcast(lit: seq[Colour]) =
 proc tell() =
   let n = $box.seen.pretty
   say.textContent = cstring(
-    if source == FromVideo and not primed:
-      if clock() - clipSince < 3000: "Opening the video."
-      else: "Your phone hasn't started the video. Press play on it above. (" & $vid.state & ")"
+    if source == FromVideo and footage.stuck(): "Your phone isn't playing the video. Press play on it above. (" & footage.story() & ")"
+    elif source == FromVideo and not primed: "Opening the video."
     elif warming: "Watching. " & n & " frames so far."
     elif dreaming() == 100: "Cable out. It is running on " & n & " remembered frames."
     elif dreaming() == 0: "Showing the video as it comes in. " & n & " frames watched."
     else: "Part video, part dice. " & n & " frames watched.")
-  let stuck = source == FromVideo and not primed and not isFilm() and clock() - clipSince > 3000
+  let stuck = source == FromVideo and footage.stuck()
   panelE.toggle("ask", stuck)                       # bring the real player to the front
-  vid.controls(stuck)
+  ($$"vid").controls(stuck)
   srcE.style.opacity = if dreaming() == 100 and not warming: "0.3" else: "1"
 
 proc glide() =
@@ -864,8 +591,8 @@ proc record() =
   if not taping or warming: return
   let
     longest = if job == Taping or (keeping and realTime()): 60.0 elif keeping: 40.0 else: ($$"longest").value.num.float
-    looped = source == FromVideo and clipTime() < clipAt
-  clipAt = clipTime()
+    looped = source == FromVideo and footage.time() < clipAt
+  clipAt = footage.time()
   if realTime(): tapeClock = clock()
   else: tapeClock += 40
   if not looped: spool.add(held.bytes(linear = false), tapeClock)
@@ -924,8 +651,7 @@ proc swatches() =
 
 proc cable() =
   tell()
-  if source == FromVideo:
-    if dreaming() == 100 or not running or isFilm(): vid.pause() else: vid.play()
+  footage.want(source == FromVideo and running and dreaming() < 100)
 
 proc start() =                                      # forget everything, watch again
   if previewing: preview(false)
@@ -1017,7 +743,7 @@ proc layout() =                                     # after a change of size or 
   var
     w = if wound: 64 else: resE.value.num
     h = w * 5 div 8
-  let (cw, ch) = clipSize()
+  let (cw, ch) = footage.size()
   if wound and source == FromVideo and cw > 0:      # keep all of a clip
     w = max(8, 96 * cw div max(cw, ch))
     h = max(8, 96 * ch div max(cw, ch))
@@ -1074,7 +800,6 @@ proc choose(s: Source) =
   ($$"fileL").toggle("on", s == FromVideo)
   ($$"clip").hidden = s notin {FromVideo, FromLoop}
   if s != FromLoop: ($$"saved").press("")
-  if s != FromVideo: vid.pause()
   start()
 
 proc label() =
@@ -1092,45 +817,31 @@ proc label() =
   touched = true
   if warming: fromStatic = true else: dreamFromStatic()
   run(true))
-proc openClip(f: File; done: proc(ok: bool)) =
-  ## Watch a video or a GIF. `done` once we know if it can be.
-  film = GifFile()
-  if not clip.isNil: revoke(clip)
-  clipSince = clock()
-  opening = true
+proc openClip(f: Picked; done: proc(ok: bool)) =
   primed = false
-  if f.isGif:
-    clip = f.url
-    fetchBytes(clip) do (file: Bytes):
-      opening = false
-      let ok = openFilm(file)
-      if ok:
-        if wound: layout()
-        choose(FromVideo)
-        run(true)
-      done(ok)
-  else:
-    f.inMemory do (url: cstring):
-      opening = false
-      clipSince = clock()
-      clip = url
-      vid.src = clip
+  footage.open(f) do (ok: bool):
+    if ok:
+      if wound: layout()
       choose(FromVideo)
       run(true)
-      done(true)
+    done(ok)
 
 for id in [cstring"file", "many", "filmFront", "filmBack"]:
   ($$id).on("click", proc(e: Ev) =
     e.target.value = ""                             # so the same one can be picked again
-    # A phone that won't let a page start a video by itself will, once it has
-    # been touched while a finger is down.
-    if source != FromVideo: vid.load())
+    footage.aboutToPick())
 ($$"file").on("change", proc(e: Ev) =
   let f = e.target.files.first
   if f.isNil: return
   openClip(f) do (ok: bool):
     if not ok: say.textContent = "That GIF can't be read.")
-vid.on("loadedmetadata", proc(e: Ev) = (if source == FromVideo and wound and not isFilm(): (layout(); start())))
+footage.begin($$"vid",
+  onSize = proc() = (if source == FromVideo and wound: (layout(); start())),
+  onBad = proc() =
+    if source == FromVideo:
+      choose(FromFire)
+      run(false)
+      say.textContent = cstring("This browser can't play that clip. Try an MP4. (" & footage.story() & ")"))
 ($$"faithful").on("click", proc(e: Ev) =
   faithful = not faithful
   ($$"faithful").pressed(faithful))
@@ -1138,14 +849,6 @@ vid.on("loadedmetadata", proc(e: Ev) = (if source == FromVideo and wound and not
   negative = not negative
   ($$"negative").pressed(negative)
   start())
-onTap(proc() =                                      # a phone may insist on being asked by hand
-  if source == FromVideo and running and dreaming() < 100 and not isFilm() and vid.paused and
-      (primed or clock() - clipSince < 3000): vid.play())      # after that it has a play button
-vid.on("error", proc(e: Ev) =
-  if source == FromVideo and not isFilm():
-    choose(FromFire)
-    run(false)
-    say.textContent = "This browser can't play that clip. Try an MP4.")
 mixE.on("input", proc(e: Ev) =
   touched = true
   if replaying: replay false
@@ -1398,7 +1101,7 @@ proc placeAll(dots: seq[seq[Seen]]): string =
   if good < Strings.len: result.add "The rest couldn't be made out. "
   result.add "The lights fit to within " & formatFloat(s.error * 1.67, ffDecimal, 1) & " cm."
 
-proc readFilm(f: File; side: int) =
+proc readFilm(f: Picked; side: int) =
   ## Watch once for the rhythm, then go back for each picture.
   mapSay "Watching the video. Keep this page open."
   stopSending()
@@ -1406,7 +1109,7 @@ proc readFilm(f: File; side: int) =
   scan(f, proc(done: float) =
       mapSay(if done < 0: "Your phone won't start the video by itself. Tap here to start it."
              else: "Watching the video: " & $int(done * 100) & "%.")) do (
-      times: seq[float]; small: seq[Bytes]; w, h: int; film: Film):
+      times: seq[float]; small: seq[Bytes]; w, h: int; film: Reading):
     let found2 = rounds(times, glows(small))
     if found2.len == 0:
       film.close()
@@ -1550,7 +1253,7 @@ proc safeName(id: cstring): string = cleaned(($$id).value)
 proc startTape() =
   if previewing: preview(false)
   run(true)
-  if source == FromVideo and dreaming() < 100: rewindClip()
+  if source == FromVideo and dreaming() < 100: footage.rewind()
   clipAt = 0
   spool = Tape()
   tapeClock = clock()
@@ -1659,7 +1362,7 @@ proc preview(yes: bool) =
 proc jobSay(text: string) =
   ($$"jobSay").textContent = cstring(jobNews.join(" ") & " " & text)
 
-proc clipName(f: File): string =
+proc clipName(f: Picked): string =
   let whole = $f.name
   result = cleaned(cstring(whole[0 ..< max(1, whole.rfind('.'))]))
   if result.len > 20: result = result[0 ..< 20]
