@@ -32,8 +32,8 @@ Or serve it from a computer, which finds WLED by itself and uses UDP:
 
 With `--lan`, anyone on your network can control the lights.
 
-To match your own tree, use the sliders and "Line up the lights", and change
-`Lights`, `StringLength` and `TreeHeight` in `web.nim`.
+To match your own tree, use "Where the lights are" on the page: it finds every
+light from a phone video. `Lights`, `Strings` and `StringLength` are in `web.nim`.
 
 Built with Nim 1.6.14. `build.nims` also needs Node, to check that the native
 and JavaScript builds dream identical frames.
@@ -44,7 +44,10 @@ and JavaScript builds dream identical frames.
 |---|---|
 | `dreambox.nim` | The whole algorithm. Imports nothing, does no I/O. Start here. |
 | `dither.nim` | Bayer, noise, golden ratio, Floyd–Steinberg, Atkinson, along the string, over time |
-| `tree.nim` | A string of lights wound round a cone: who is next to whom |
+| `lay.nim` | Lights in any places round a tree: who is next to whom, and laying a picture on them |
+| `tree.nim` | An even spiral, to go by until the real tree is measured |
+| `blink.nim` | Every light blinks its number; finds them all in a video of that |
+| `survey.nim` | From dots in a video to places on the tree, the unseen back included |
 | `palette.nim` | Palettes as curves through colour space, and which points to pick |
 | `temper.nim` | Temper colours, from the interference of light in oxide on steel |
 | `scenes.nim` | A synthetic fire and sea to watch |

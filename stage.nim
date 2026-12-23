@@ -27,7 +27,7 @@ type
     inks: array[MaxLevels, array[3, uint8]]
     repainted: bool               # in somebody else's colours
 
-func lights*(s: Stage): int = s.player.cells * s.file.clump
+func lights*(s: Stage): int = s.player.lights
 func fps*(s: Stage): int = s.file.fps
 func shades*(s: Stage): int = (if s.file.shades > 0: s.file.shades else: s.player.levels)
 func hasClip*(s: Stage): bool = s.clip.lights > 0
@@ -52,10 +52,9 @@ proc advance(s: var Stage; fetch: Fetch) =
       c.left = max(1, c.left + delay)
       break
     c.at = LoopHeader                               # the end, or damaged: start again
-  for cell in 0 ..< s.player.cells:
-    var i = cell * s.file.clump + s.file.clump div 2
-    if s.file.reversed: i = c.lights - 1 - i
-    s.live[cell] = uint8(min(s.player.levels - 1, s.file.levelOf(c.next[i].int)))
+  for i, ink in c.next:
+    let cell = s.player.cellOf(s.file, i)
+    if cell != Off: s.live[cell] = uint8(min(s.player.levels - 1, s.file.levelOf(ink.int)))
 
 proc show(s: var Stage) =
   ## From levels to dots.
@@ -133,7 +132,8 @@ func colour*(s: Stage; light, fade: int): array[3, uint8] =
     a = s.clip.palette[s.clip.last[light]]
     b = s.clip.palette[s.clip.next[light]]
   else:
-    let cell = (if s.file.reversed: s.lights - 1 - light else: light) div s.file.clump
+    let cell = s.player.cellOf(s.file, light)
+    if cell == Off: return
     if s.file.shades > 0:
       a = s.inks[s.dots[cell]]
       b = s.inks[s.nextDots[cell]]

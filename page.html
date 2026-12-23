@@ -29,6 +29,7 @@ a.file{text-decoration:none}
 fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;margin:0 0 6px;display:flex;justify-content:space-between;width:100%}fieldset .row{margin:0}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:4px 28px}
 [hidden]{display:none!important}input[type=text]{flex:1 1 180px;font:16px Overpass,system-ui,sans-serif;min-height:44px;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:var(--deep);color:var(--ink)}.tick{display:flex;gap:10px;align-items:center;min-height:44px}.tick input{width:22px;height:22px;flex:none;accent-color:var(--hot)}
+.steps{padding-left:22px}.steps li{margin:10px 0}.steps .file,.steps button{display:inline-block;margin:4px 0}
 #solo{background:var(--deep);border:1px solid var(--line);border-radius:8px;padding:14px 16px}.fx{font-weight:800;font-size:18px}#solo p:last-child{margin:0}
 #paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}#paths button{padding:6px 6px 8px}#paths i{display:block;height:34px;border-radius:3px;margin-bottom:6px}input:disabled{opacity:.35}
 #inks{display:flex;height:44px;border-radius:6px;overflow:hidden;border:1px solid var(--line)}#inks i{flex:1}#inks .off{display:none}
@@ -76,14 +77,38 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <div><label class="lab" for="spin"><span>Spin</span><span id="spinV"></span></label><input type="range" id="spin" min="-20" max="20" value="0"></div>
 </div>
 <p class="soft">From above, the tip of the tree is the middle of the picture and the front of the tree is its bottom edge.</p>
-<h2>The string</h2>
+<h2>Where the lights are</h2>
+<p>The dream goes by which lights are next to each other, so this matters more than anything else here. Every light blinks its own number, and a video of that shows where each one is.</p>
+<ol class="steps">
+<li><span id="blinkBox" hidden><button id="blink">Blink the lights</button></span> The tree blinks by itself, so you can leave this page.</li>
+<li>Prop your phone up facing the front, two or three metres away, with the whole tree in view. Dim the room, and film 40 seconds without moving it.</li>
+<li><label class="file">Choose the video<input type="file" id="filmFront" accept="video/*"></label></li>
+<li>For a better idea of the back, film it from behind too. <label class="file">Choose the back view<input type="file" id="filmBack" accept="video/*"></label></li>
+</ol>
+<p id="mapSay" aria-live="polite"></p>
+<div id="mapped" hidden>
+<div class="row"><button id="byCamera" aria-pressed="false">Use the measured lights</button><button id="bySliders" aria-pressed="true">Use an even spiral</button></div>
+<fieldset><legend>Lights hanging in the trunk, kept dark</legend><div class="two">
+<div><label class="lab" for="off0a"><span>String 1, first</span><span id="off0aV"></span></label><input type="range" id="off0a" min="0" max="200" value="0"></div>
+<div><label class="lab" for="off0b"><span>String 1, last</span><span id="off0bV"></span></label><input type="range" id="off0b" min="0" max="200" value="0"></div>
+<div><label class="lab" for="off1a"><span>String 2, first</span><span id="off1aV"></span></label><input type="range" id="off1a" min="0" max="200" value="0"></div>
+<div><label class="lab" for="off1b"><span>String 2, last</span><span id="off1bV"></span></label><input type="range" id="off1b" min="0" max="200" value="0"></div>
+<div><label class="lab" for="off2a"><span>String 3, first</span><span id="off2aV"></span></label><input type="range" id="off2a" min="0" max="200" value="0"></div>
+<div><label class="lab" for="off2b"><span>String 3, last</span><span id="off2bV"></span></label><input type="range" id="off2b" min="0" max="200" value="0"></div>
+</div></fieldset>
+</div>
+<div class="row"><button id="line" aria-pressed="false">Check the front</button><button id="ring" aria-pressed="false">Check the height</button></div>
+<p class="soft">Broadcast to the tree and check. Front: white should run straight down the front and red down the back. Height: a level ring should fall from top to bottom.</p>
+<div id="model">
+<h2>The string, as an even spiral</h2>
 <div class="two">
 <div><label class="lab" for="turns"><span>Turns</span><span id="turnsV"></span></label><input type="range" id="turns" min="60" max="160" value="115"></div>
 <div><label class="lab" for="taper"><span>Slim and tight at the top</span><span id="taperV"></span></label><input type="range" id="taper" min="10" max="30" value="16"></div>
 <div><label class="lab" for="twist"><span>Turn to face front</span><span id="twistV"></span></label><input type="range" id="twist" min="0" max="359" value="0"></div>
 </div>
-<div class="row"><button id="line" aria-pressed="false">Line up the lights</button><button id="reset">Reset the sliders</button></div>
-<p class="soft">900 lights on 15 m of string, 1 m high. With these settings the string reaches <span id="width"></span> across at the bottom. To match a real tree, broadcast to it and press Line up the lights: white should run straight down the front, and red down the back. If the white line leans or winds round, change the turns. If it bends, change the tightness.</p>
+<div class="row"><button id="reset">Reset the sliders</button></div>
+<p class="soft">900 lights on 15 m of string, 1 m high. With these settings the string reaches <span id="width"></span> across at the bottom.</p>
+</div>
 </div>
 <h2>Broadcast to WLED</h2>
 <div id="bridge" hidden>

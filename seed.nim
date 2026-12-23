@@ -61,8 +61,7 @@ type Look* = object
   shades*: int                                     # 0 = no dithering
   dither*: Dither
   fps*: int
-  clump*: int                                      # lights to a cell
-  reversed*: bool                                  # the first light is the last cell
+  cellOf*: seq[int]                                # for each light as wired, or Off
   levelOf*: array[LoopInks, int]                   # for each colour of the clip
   clipSize*: int                                   # in bytes, 0 = there's no clip
 
@@ -71,20 +70,23 @@ func pack*(seed: seq[uint8]; shape: Shape; look: Look): seq[uint8] =
   template word(v: int) =
     result.add uint8(v and 255)
     result.add uint8(v shr 8 and 255)
-  result = @[68'u8, 82, 77, 66, 2, seed[4], uint8(ord(look.reversed)), uint8(look.fps)]
+  result = @[68'u8, 82, 77, 66, 3, seed[4], 0, uint8(look.fps)]
   word shape.len
-  result.add [uint8(max(1, look.clump)), uint8(ord(look.dither)), uint8(look.shades), 0, 0, 0]
+  result.add [0'u8, uint8(ord(look.dither)), uint8(look.shades), 0]
+  word look.cellOf.len
   for c in look.colours: result.add c
   result.add 0
   for v in look.bright: word int(max(0.0, min(1.0, v)) * 65535 + 0.5)
   for v in look.levelOf: result.add uint8(v)
   word look.clipSize
   word look.clipSize shr 16
+  template cell(c: int) = word(if c == Off: 0xFFFF else: c)
   for i in 0 ..< shape.len:
-    word(if shape.above[i] == Off: 0xFFFF else: shape.above[i])
-    word(if shape.below[i] == Off: 0xFFFF else: shape.below[i])
-    # The player takes left and right to be the lights before and after.
-    result.add uint8(shape.zone[i] + (if shape.left[i] == Off: 16 else: 0) +
-                     (if shape.right[i] == Off: 32 else: 0))
+    cell shape.above[i]
+    cell shape.below[i]
+    cell shape.left[i]
+    cell shape.right[i]
+    result.add uint8(shape.zone[i])
     result.add uint8((shape.x[i] and 7) + 8 * (shape.y[i] and 7))
+  for c in look.cellOf: cell c
   result.add seed

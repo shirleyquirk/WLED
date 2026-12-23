@@ -1,6 +1,7 @@
 ## The browser front end: buttons, video in, pixels out. The box itself is in dreambox.nim.
 import std/[algorithm, math, strutils, sugar]
-import dreambox, dither, scenes, palette, tree, packets, player, seed, gif, giffile, stage
+import dreambox, dither, scenes, palette, lay, tree, packets, player, seed, gif, giffile, stage,
+       blink, survey
 
 # --- the few bits of the browser it needs ---
 
@@ -105,9 +106,75 @@ proc upload(names: seq[cstring], files: seq[Raw], state: cstring, done: proc(tro
   })(#, #, #, #)""".}
 proc effects(done: proc(names: seq[cstring])) {.importjs: """
   (done => fetch('/json/effects').then(r => r.json()).then(l => done(l.map(e => e.split(String.fromCharCode(64))[0])), () => done([])))(#)""".}
+type Film {.importc.} = ref object
+proc later(f: proc()) {.importjs: "setTimeout(#, 30)".}
+proc close(f: Film) {.importjs: "#.close()".}
+proc scan(f: File, progress: proc(done: float),
+          done: proc(times: seq[float], small: seq[Bytes], w, h: int, film: Film)) {.importjs: """
+  (async (file, progress, done) => {
+    // Plays a video through at double speed, keeping tiny copies of its frames.
+    const v = document.createElement('video'), url = URL.createObjectURL(file);
+    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+    v.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0;pointer-events:none';
+    document.body.append(v);
+    const film = {v, close() {v.pause(); v.remove(); URL.revokeObjectURL(url)}};
+    const times = [], small = [];
+    const until = (name, ms) => new Promise((yes, no) => {
+      v.addEventListener(name, yes, {once: true}); v.addEventListener('error', no, {once: true}); setTimeout(no, ms)});
+    try {
+      if (v.readyState < 2) await until('loadeddata', 20000);
+      const long = Math.max(v.videoWidth, v.videoHeight), most = Math.min(1, 1280 / long);
+      film.w = Math.round(v.videoWidth * most); film.h = Math.round(v.videoHeight * most);
+      const s = 640 / long, w = Math.round(v.videoWidth * s), h = Math.round(v.videoHeight * s), B = 8;
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d', {willReadFrequently: true}); g.imageSmoothingQuality = 'high';
+      const tw = Math.floor(w / B), th = Math.floor(h / B);
+      const take = t => {
+        if (times.length && t <= times[times.length - 1]) return;
+        g.drawImage(v, 0, 0, w, h);
+        const d = g.getImageData(0, 0, w, h).data, sum = new Uint32Array(tw * th);
+        for (let y = 0; y < th * B; y++) for (let x = 0; x < tw * B; x++) {
+          const i = (y * w + x) * 4; sum[(y / B | 0) * tw + (x / B | 0)] += d[i] + d[i + 1] + d[i + 2]}
+        times.push(t); small.push(Array.from(sum, a => a / (3 * B * B) | 0));
+        progress(Math.min(1, t / v.duration));
+      };
+      v.playbackRate = 2;
+      await v.play();
+      await new Promise(end => {
+        let over = false; const stop = () => {over = true; end()};
+        v.addEventListener('ended', stop, {once: true});
+        const next = v.requestVideoFrameCallback
+          ? () => v.requestVideoFrameCallback((_, m) => {if (over) return; take(m.mediaTime); if (times[times.length - 1] > 90) stop(); else next()})
+          : () => requestAnimationFrame(() => {if (over) return; take(v.currentTime); next()});
+        next();
+      });
+      v.pause();
+    } catch (e) { console.warn('scan', e && e.message); times.length = 0; }
+    done(times, small, film.w || 0, film.h || 0, film);
+  })(#, #, #)""".}
+proc pictures(f: Film, at: seq[float], each: proc(k: int, grey: seq[int]), done: proc()) {.importjs: """
+  (async (film, at, each, done) => {
+    // The video's picture at each of these times, in grey.
+    const {v, w, h} = film, c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d', {willReadFrequently: true});
+    for (let k = 0; k < at.length; k++) {
+      await new Promise(yes => {
+        let got = 0; const ok = () => {if (++got === 2) yes()};
+        v.addEventListener('seeked', () => {ok(); setTimeout(ok, 120)}, {once: true});
+        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(ok);
+        setTimeout(yes, 3000); v.currentTime = at[k]});
+      g.drawImage(v, 0, 0, w, h);
+      const d = g.getImageData(0, 0, w, h).data, grey = new Array(w * h);
+      for (let i = 0; i < grey.length; i++) grey[i] = (d[i * 4] + 2 * d[i * 4 + 1] + d[i * 4 + 2]) >> 2;
+      each(k, grey);
+    }
+    done();
+  })(#, #, #, #)""".}
+proc toBytes(s: string): Bytes =
+  for c in s: result.add uint8(c)
 proc loops(done: proc(names: seq[cstring])) {.importjs: """
   (done => fetch('/edit?func=list', {cache: 'no-store'}).then(r => r.json())
-    .then(l => done(l.map(f => f.name.replace('/', '')).filter(n => n.endsWith('.gif')).sort()), () => {}))(#)""".}
+    .then(l => done(l.map(f => f.name.replace('/', '')).filter(n => n.endsWith('.gif') && n !== 'blink.gif').sort()), () => {}))(#)""".}
 proc fetchBytes(path: cstring, done: proc(b: Bytes)) {.importjs: """
   ((path, done) => fetch(path, {cache: 'no-store'}).then(r => r.ok ? r.arrayBuffer() : new ArrayBuffer(0))
     .then(b => done(Array.from(new Uint8Array(b))), () => done([])))(#, #)""".}
@@ -156,7 +223,8 @@ const
 
   # The tree: change these to match your own string. Sliders do the rest.
   Lights = 900
-  StringLength = 15.0             # metres
+  Strings = [300, 300, 300]
+  StringLength = 15.0             # metres, in all
   TreeHeight = 1.0
   Clumps = [20, 15, 12, 10, 9, 6, 5, 4, 3, 2, 1]    # what divides them evenly
   (ViewW, ViewH) = (640, 400)     # how big it's drawn
@@ -174,9 +242,9 @@ type Dream = object               # a dream file and its name
 type Job = enum                   # for each file in turn
   Idle, Loading, Taping, Learning, Sending
 
-type Spot = object                # a light as seen from the front
+type Dot = object                 # a light as drawn
   x, y: float
-  front: bool
+  front, on: bool
 
 let
   (outE, srcE, panelE, mixE, say) = ($$"out", $$"src", $$"panel", $$"mix", $$"say")
@@ -235,13 +303,16 @@ var
   show: Show
   ramp: Ramp
   wound = false                 # lights round a tree, or a flat panel
-  bulbs: Tree                   # the string, light by light
   clump = 1                     # neighbouring lights that act as one pixel
-  fir: Tree                     # the same string, pixel by pixel
+  measured: seq[Spot]           # where the camera found the lights
+  measuredBroad = 0.0
+  trust = false                 # go by that, rather than by the sliders
+  found: array[2, seq[Seen]]    # what it saw, from the front and from behind
+  fir: Lay                     # the lights, whichever way we know where they are
   mapping = Mapping(above: true, zoom: 1)
   spin = 0.0                    # turns a minute
   fromAbove = true              # which way the preview looks
-  spots: seq[Spot]
+  dots: seq[Dot]
   shape: Shape
   colours: array[3, Picture]    # the same, in colour, for playing it straight
   real: seq[Colour]             # and how that falls on each light
@@ -250,7 +321,7 @@ var
   picture: Picture              # the video, always a rectangle
   light, level: Light           # its brightness at each light, and the dream's
   debt: Debt
-  lining = false                # showing where the front is, instead of the dream
+  lining = 0                    # 1 = showing where the front is, 2 = a falling ring
   held: seq[Colour]             # what the lights last showed
   route = Nowhere
   small = false                 # an ESP8266: smaller packets
@@ -404,15 +475,21 @@ proc fromLoop() =
   ## It's already one colour a light, so there's no picture to lay on the tree.
   let frame = reel.frames[reelOrder[reelAt]]
   reelAt = (reelAt + 1) mod reelOrder.len
+  var share = newSeq[int](shape.len)                # a pixel is the average of its lights
   for i in 0 ..< shape.len:
     light[i] = 0
     real[i] = [0.0, 0, 0]
-    for k in i * clump ..< (i + 1) * clump:
-      let ink = frame[if ($$"base").checked: Lights - 1 - k else: k]
-      light[i] += reelLight[ink] / clump.float
-      for j in 0 .. 2:
-        let c = reel.palette[ink][j].float
-        real[i][j] += (if negative: 255 - c else: c) / clump.float
+  for i, ink in frame:
+    let cell = fir.cellOf[i]
+    if cell == Off: continue
+    inc share[cell]
+    light[cell] += reelLight[ink]
+    for j in 0 .. 2:
+      let c = reel.palette[ink][j].float
+      real[cell][j] += (if negative: 255 - c else: c)
+  for i, n in share:
+    light[i] /= n.float
+    for c in real[i].mitems: c /= n.float
 
 proc watch() =
   if source == FromVideo:
@@ -455,16 +532,22 @@ proc shadesOf(s: int): Ramp =
       for j in 0 .. 2: result[v][j] = ramp[i][j] + (ramp[i + 1][j] - ramp[i][j]) * (t * 6 - i.float)
 
 proc guide(): seq[Colour] =
-  ## White down the front, dim red down the back: straight if the tree is right.
-  for i in 0 ..< Lights:
-    let facing = cos(bulbs.place(i).angle)
-    result.add(if facing > 0.96: [255.0, 255, 255] elif facing < -0.96: [150.0, 0, 0] else: [0.0, 0, 0])
+  ## To check the lights against the real tree. White down the front, dim red
+  ## down the back; or a level ring that falls from top to bottom.
+  let ring = clock() / 4000 - floor(clock() / 4000)
+  for spot in fir.spots:
+    let facing = cos(2 * PI * spot.turn)
+    result.add(
+      if not spot.on: [0.0, 0, 0]
+      elif lining == 2: (if abs(spot.down - 1.1 * ring + 0.05) < 0.05: [255.0, 255, 255] else: [0.0, 0, 0])
+      elif facing > 0.96: [255.0, 255, 255]
+      elif facing < -0.96: [150.0, 0, 0]
+      else: [0.0, 0, 0])
 
 proc spread(lit: seq[Colour]): seq[Colour] =
-  ## From one colour a pixel to one a light.
-  if not wound or clump == 1: return lit
-  for colour in lit:
-    for _ in 1 .. clump: result.add colour
+  ## From one colour a pixel to one a light, as they're wired.
+  if not wound: return lit
+  for cell in fir.cellOf: result.add(if cell == Off: [0.0, 0, 0] else: lit[cell])
 
 proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
   if not wound:
@@ -477,8 +560,8 @@ proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
   c.slab(0, 0, ViewW, ViewH)
   for front in [false, true]:                       # far side first, and fainter
     let seen = if front: 1.0 else: 0.3
-    for i, s in spots:
-      if s.front == front:
+    for i, s in dots:
+      if s.front == front and s.on:
         c.ink(int(lit[i][0] * seen), int(lit[i][1] * seen), int(lit[i][2] * seen))
         c.dot(s.x, s.y, if fromAbove: 3.0 elif front: 3.6 else: 2.4)
 
@@ -496,16 +579,13 @@ proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardab
     if ease > 0:
       for j in 0 .. 2: glow[i][j] += ease * (lit[i][j] - glow[i][j])
       lit[i] = glow[i]
-  lit = if lining and wound and ease > 0: guide() else: lit.spread
+  lit = if lining > 0 and wound and ease > 0: guide() else: lit.spread
   c.plot(img, lit)
   lit
 
 proc bytes(lit: seq[Colour]; linear: bool): Bytes =
-  let
-    fromBase = wound and ($$"base").checked
   result = newSeq[uint8](lit.len * 3)
-  for i in 0 ..< lit.len:
-    let colour = lit[if fromBase: lit.len - 1 - i else: i]
+  for i, colour in lit:
     for j in 0 .. 2:
       let v = colour[j] / 255
       result[i * 3 + j] = uint8(int(255 * (if linear: pow(v, 2.2) else: v) + 0.5))
@@ -635,8 +715,10 @@ proc stopTape()
 
 proc makeCopy() =
   ## Pack the dream into a file, colours and all, and play it from there.
-  var look = Look(fps: 25, clump: if wound: clump else: 1,
-                  reversed: wound and ($$"base").checked)
+  var look = Look(fps: 25)
+  if wound: look.cellOf = fir.cellOf
+  else:
+    for i in 0 ..< shape.len: look.cellOf.add i
   if thinned():
     look.shades = shades
     look.dither = how
@@ -751,8 +833,7 @@ proc playLoop() =
   let frame = loop.frames[i]
   var lit = newSeq[Colour](frame.len)
   for k, v in frame:
-    let to = if wound and ($$"base").checked: frame.len - 1 - k else: k
-    for j in 0 .. 2: lit[to][j] = loop.palette[v][j].float
+    for j in 0 .. 2: lit[k][j] = loop.palette[v][j].float
   outC.plot(outI, lit)
   held = lit
   broadcast held
@@ -828,26 +909,36 @@ proc redraw() =
     held = paint(outC, outI, view, 1)
     tell()
 
-proc dots() = panelE.toggle("bare", wound or outE.clientWidth / outE.width < 4)
+proc grain() = panelE.toggle("bare", wound or outE.clientWidth / outE.width < 4)
 
 proc measure() =
   ## Read the sliders and work out where every light is.
-  let (turns, taper, twist) = (($$"turns").value.num / 10, ($$"taper").value.num / 10,
-                               ($$"twist").value.num / 360)
-  bulbs = initTree(Lights, StringLength, turns, taper, twist)
-  fir = if clump == 1: bulbs else: initTree(Lights div clump, StringLength, turns, taper, twist)
-  spots = @[]
-  for i in 0 ..< Lights:
-    let (angle, down, radius) = bulbs.place(i)
+  let model = initTree(Lights, StringLength, ($$"turns").value.num / 10, ($$"taper").value.num / 10,
+                       ($$"twist").value.num / 360)
+  if trust:
+    var
+      spots = measured
+      at = 0
+    for s, count in Strings:                        # which ends are off the tree is up to you
+      let (a, b) = (($$cstring("off" & $s & "a")).value.num, ($$cstring("off" & $s & "b")).value.num)
+      ($$cstring("off" & $s & "aV")).textContent = cstring($a)
+      ($$cstring("off" & $s & "bV")).textContent = cstring($b)
+      for i in 0 ..< count: spots[at + i].on = i >= a and i < count - b and measured[at + i].radius > 0
+      at += count
+    fir = initLay(spots, Strings, clump, measuredBroad)
+  else: fir = initLay(model.spots(($$"base").checked), Strings, clump, model.width / 2 / TreeHeight)
+  dots = @[]
+  for spot in fir.spots:
+    let angle = 2 * PI * spot.turn
+    var dot = Dot(front: fromAbove or cos(angle) >= 0, on: spot.on)
     if fromAbove:
-      let r = 185 * radius / (fir.width / 2)
-      spots.add Spot(x: ViewW / 2 + r * sin(angle), y: ViewH / 2 + r * cos(angle), front: true)
+      dot.x = ViewW / 2 + 185 * spot.radius * sin(angle)
+      dot.y = ViewH / 2 + 185 * spot.radius * cos(angle)
     else:
-      let
-        scale = 330 / TreeHeight
-        r = radius * scale
-      spots.add Spot(x: ViewW / 2 + r * sin(angle), front: cos(angle) >= 0,
-                     y: 30 + down * TreeHeight * scale + 0.12 * r * cos(angle))
+      let r = spot.radius * fir.broad * 330
+      dot.x = ViewW / 2 + r * sin(angle)
+      dot.y = 30 + spot.down * 330 + 0.12 * r * cos(angle)
+    dots.add dot
   mapping.zoom = ($$"zoom").value.num / 100
   mapping.right = ($$"right").value.num / 100
   mapping.down = ($$"down").value.num / 100
@@ -865,7 +956,7 @@ proc measure() =
   ($$"turnsV").textContent = cstring($(($$"turns").value.num / 10))
   ($$"taperV").textContent = cstring($(($$"taper").value.num / 10))
   ($$"twistV").textContent = cstring($(($$"twist").value) & "°")
-  ($$"width").textContent = cstring($int(100 * fir.width + 0.5) & " cm")
+  ($$"width").textContent = cstring($int(100 * model.width + 0.5) & " cm")
 
 proc layout() =                                     # after a change of size or shape
   var
@@ -907,7 +998,7 @@ proc layout() =                                     # after a change of size or 
   panelE.setVar("--h", h)
   ($$"resBox").hidden = wound
   ($$"clumpBox").hidden = not wound
-  dots()
+  grain()
 
 proc run(yes: bool) =
   stopTape()
@@ -995,11 +1086,12 @@ panelE.on("pointerdown", proc(e: Ev) =              # throw in some light
     y = (e.clientY - r.top) / r.height * outE.height.float
     near = outE.width / 16
   for i in 0 ..< shape.len:
-    let
-      bulb = i * clump + clump div 2                # the middle one
-      (cx, cy) = if wound: (spots[bulb].x, spots[bulb].y) else: (shape.x[i].float, shape.y[i].float)
-    if hypot(cx - x, cy - y) <= near and (not wound or spots[bulb].front):
+    if not wound and hypot(shape.x[i].float - x, shape.y[i].float - y) <= near:
       view[i] = uint8(box.levels - 1)
+  if wound:
+    for i, dot in dots:
+      if dot.on and dot.front and hypot(dot.x - x, dot.y - y) <= near and fir.cellOf[i] != Off:
+        view[fir.cellOf[i]] = uint8(box.levels - 1)
   redraw())
 resE.on("input", proc(e: Ev) = label())
 let saved = kept("clump")
@@ -1071,7 +1163,11 @@ for id in Tweaks:
     ($$id).on("change", proc(e: Ev) = (keep(id, ($$id).value); layout(); start(); redraw()))
 if kept("round") == "yes": mapping.above = false
 if kept("base") == "no": ($$"base").checked = false
-($$"base").on("change", proc(e: Ev) = keep("base", if ($$"base").checked: cstring"yes" else: "no"))
+($$"base").on("change", proc(e: Ev) =
+  keep("base", if ($$"base").checked: cstring"yes" else: "no")
+  layout()
+  start()
+  redraw())
 ($$"reset").on("click", proc(e: Ev) =
   for id in Tweaks:
     ($$id).value = ($$id).defaultValue
@@ -1094,8 +1190,14 @@ for above in [false, true]:
       redraw())
 fromAbove = mapping.above
 ($$"line").on("click", proc(e: Ev) =
-  lining = not lining
-  ($$"line").pressed(lining)
+  lining = if lining == 1: 0 else: 1
+  ($$"line").pressed(lining == 1)
+  ($$"ring").pressed(false)
+  redraw())
+($$"ring").on("click", proc(e: Ev) =
+  lining = if lining == 2: 0 else: 2
+  ($$"line").pressed(false)
+  ($$"ring").pressed(lining == 2)
   redraw())
 proc reopen(name: cstring) =
   ## Watch a loop that's already on the tree.
@@ -1121,6 +1223,168 @@ proc listLoops() =
     for name in names:
       ($$"saved").addButton(name, cstring(($name)[0 .. ^5]), proc(e: Ev) = reopen(e.target.value))
 
+proc playState(fx: int; name: string; dreaming: int): cstring =
+  if fx < 0: ""                                     # nothing there to play it
+  else: cstring("{\"on\":true,\"seg\":{\"id\":0,\"frz\":false,\"grp\":1,\"fx\":" & $fx &
+    ",\"sx\":128,\"ix\":0,\"c1\":" & $(dreaming * 255 div 100) & ",\"n\":\"" & name & "\"}}")
+proc loopState(name: string): cstring = playState(imageFx, name & ".gif", 0)
+proc dreamState(name: string; dreaming: int): cstring = playState(dreamFx, name, dreaming)
+
+proc stopSending() =
+  ## The tree can't take our frames and play by itself too.
+  if sending:
+    sending = false
+    handBack()
+    ($$"send").pressed(false)
+    air "Not sending."
+
+proc mapSay(text: string) = ($$"mapSay").textContent = cstring(text)
+
+proc useMap(yes: bool) =
+  trust = yes and measured.len == Lights
+  keep("trust", if trust: cstring"yes" else: "no")
+  ($$"mapped").hidden = measured.len != Lights
+  ($$"model").hidden = trust
+  ($$"byCamera").pressed(trust)
+  ($$"bySliders").pressed(not trust)
+  if wound:
+    layout()
+    start()
+    redraw()
+
+proc saveMap(): string =
+  ## Four whole numbers a light, for this browser and for the controller.
+  result = $int(measuredBroad * 10000)
+  for spot in measured:
+    for v in [ord(spot.on), int(spot.turn * 10000), int(spot.down * 10000), int(spot.radius * 10000)]:
+      result.add "," & $v
+
+proc loadMap(text: string): bool =
+  let parts = text.strip.split(',')
+  if parts.len != 1 + 4 * Lights: return false
+  var v: seq[int]
+  for p in parts:
+    if p.len == 0 or p.len > 9 or not p.allCharsInSet({'0'..'9', '-'}): return false
+    v.add cstring(p).num
+  measuredBroad = v[0] / 10000
+  measured = @[]
+  for i in 0 ..< Lights:
+    measured.add Spot(on: v[1 + i * 4] == 1, turn: v[2 + i * 4] / 10000,
+                      down: v[3 + i * 4] / 10000, radius: v[4 + i * 4] / 10000)
+  true
+
+proc setEnds(fresh = false) =
+  ## Start the sliders where the camera thinks the loose ends are. `fresh`
+  ## forgets where you had put them for the last map.
+  var at = 0
+  for s, count in Strings:
+    var a, b = 0
+    while a < count and not measured[at + a].on: inc a
+    while b < count - a and not measured[at + count - 1 - b].on: inc b
+    for (side, n) in [("a", a), ("b", b)]:
+      let id = cstring("off" & $s & side)
+      ($$id).value = cstring($min(n, 200))
+      if fresh: keep(id, "")
+    at += count
+
+proc placeAll(dots: seq[seq[Seen]]): string =
+  ## Turn what was seen into places, and say how it went.
+  let s = survey(dots, @Strings)
+  var
+    seen = 0
+    good = 0
+    order: seq[(float, string)]
+  for d in dots: seen = max(seen, d.len)
+  let spots = s.spots
+  var at = 0
+  for i, t in s.strands:
+    if t.ok:
+      inc good
+      let (a, b) = (spots[at + t.a], spots[at + t.b - 1])
+      order.add ((a.down + b.down) / 2, "String " & $(i + 1) & " runs " &
+        (if b.down > a.down: "down" else: "up") & ", with " & $(t.count - (t.b - t.a)) & " lights off the tree.")
+    at += t.count
+  if good == 0: return "Only " & $seen & " lights could be read, which isn't enough. Darker room, closer, and keep the phone still?"
+  measured = spots
+  measuredBroad = s.broad
+  keep("map", cstring(saveMap()))
+  setEnds(fresh = true)
+  if not wound: ($$"wound").click()
+  fromAbove = false
+  useMap(true)
+  if onTree: upload(@[cstring"tree-map.txt"], @[saveMap().toBytes.raw], "", proc(trouble: cstring) = discard)
+  order.sort(proc(a, b: (float, string)): int = cmp(a[0], b[0]))
+  result = "Read " & $seen & " lights. From the top: "
+  for (_, text) in order: result.add text & " "
+  if good < Strings.len: result.add "The rest couldn't be made out. "
+  result.add "The lights fit to within " & formatFloat(s.error * 1.67, ffDecimal, 1) & " cm."
+
+proc readFilm(f: File; side: int) =
+  ## Watch once for the rhythm, then go back for each picture.
+  mapSay "Watching the video. Keep this page open."
+  stopSending()
+  run(false)
+  scan(f, proc(done: float) = mapSay("Watching the video: " & $int(done * 100) & "%.")) do (
+      times: seq[float]; small: seq[Bytes]; w, h: int; film: Film):
+    let found2 = rounds(times, glows(small))
+    if found2.len == 0:
+      film.close()
+      run(true)
+      mapSay(if times.len < 10: "This browser can't play that video." else:
+        "There's no whole round of blinking in that video. Start the pattern first, then film for 40 seconds.")
+      return
+    let (a, b) = found2[0]
+    var
+      at: seq[float]
+      finder = initFinder(w, h, Lights)
+    for k in 0 ..< States: at.add a + (b - a) * (k.float + 0.5) / States
+    film.pictures(at, proc(k: int; grey: seq[int]) =
+      finder.look(k, grey)
+      mapSay "Reading the lights: " & $(100 * (k + 1) div States) & "%.") do ():
+      film.close()
+      mapSay "Working out where they are."
+      later(proc() =
+        found[side] = finder.seen
+        if side == 1 and found[0].len == 0:
+          mapSay "Do the front first."
+          return
+        var all = @[found[0]]
+        if found[1].len > 0: all.add found[1]
+        mapSay placeAll(all)
+        run(true))
+
+for side in 0 .. 1:
+  capture side:
+    ($$(if side == 0: cstring"filmFront" else: "filmBack")).on("change", proc(e: Ev) =
+      let f = e.target.files.first
+      if not f.isNil:
+        if side == 0: found[1] = @[]
+        readFilm(f, side)
+      e.target.value = "")
+($$"blink").on("click", proc(e: Ev) =
+  mapSay "Sending the pattern."
+  stopSending()
+  let
+    (frames, delays) = pattern(Lights, 160)
+    (w, h) = sides(Lights)
+  upload(@[cstring"blink.gif"], @[initLoop(frames, delays, w, h).gif.raw], loopState("blink")) do (trouble: cstring):
+    mapSay(if trouble != "": $trouble
+      elif imageFx < 0: "This WLED has no Image effect to play it."
+      else: "The tree is blinking. Film all of it from the front for 40 seconds, then choose the video here."))
+($$"byCamera").on("click", proc(e: Ev) = useMap(true))
+($$"bySliders").on("click", proc(e: Ev) = useMap(false))
+if loadMap($kept("map")):
+  setEnds()
+  useMap(kept("trust") != "no")
+for s in 0 ..< Strings.len:
+  for side in ["a", "b"]:
+    let id = cstring("off" & $s & side)
+    let was = kept(id)
+    if was != "": ($$id).value = was
+    capture id:
+      ($$id).on("input", proc(e: Ev) = (measure(); redraw()))
+      ($$id).on("change", proc(e: Ev) = (keep(id, ($$id).value); layout(); start(); redraw()))
+
 proc settle(r: Route) =
   route = r
   ($$"bridge").hidden = r == Nowhere
@@ -1135,6 +1399,15 @@ if served():                                        # who gave us this page?
       ($$"keepLoop").hidden = false
       listLoops()
       onTree = true
+      ($$"blinkBox").hidden = false
+      if measured.len == 0:                         # another phone may have measured it
+        fetchBytes("/tree-map.txt") do (file: Bytes):
+          var text = ""
+          for b in file: text.add char(b)
+          if loadMap(text):
+            keep("map", cstring(text))
+            setEnds()
+            useMap(true)
       effects do (names: seq[cstring]):
         for i, name in names:
           if name == "Image": imageFx = i
@@ -1161,13 +1434,6 @@ if served():                                        # who gave us this page?
   if not sending: handBack()
   ($$"send").pressed(sending)
   ($$"air").textContent = if sending: "Connecting." else: "Not sending.")
-proc playState(fx: int; name: string; dreaming: int): cstring =
-  if fx < 0: ""                                     # nothing there to play it
-  else: cstring("{\"on\":true,\"seg\":{\"id\":0,\"frz\":false,\"grp\":1,\"fx\":" & $fx &
-    ",\"sx\":128,\"ix\":0,\"c1\":" & $(dreaming * 255 div 100) & ",\"n\":\"" & name & "\"}}")
-proc loopState(name: string): cstring = playState(imageFx, name & ".gif", 0)
-proc dreamState(name: string; dreaming: int): cstring = playState(dreamFx, name, dreaming)
-
 proc cleaned(text: cstring): string =
   ## Fit for a file name.
   for c in $text:
@@ -1175,14 +1441,6 @@ proc cleaned(text: cstring): string =
     elif c in {'A'..'Z'}: result.add c.toLowerAscii
 
 proc safeName(id: cstring): string = cleaned(($$id).value)
-
-proc stopSending() =
-  ## The tree can't take our frames and play by itself too.
-  if sending:
-    sending = false
-    handBack()
-    ($$"send").pressed(false)
-    air "Not sending."
 
 ($$"install").on("click", proc(e: Ev) =
   let name = safeName("dream")
@@ -1254,7 +1512,7 @@ for tight in [false, true]:
 ($$"budget").on("change", proc(e: Ev) = (if squeezed and not warming: makeCopy()))
 onLeave(proc() = (if sending and not hidden(): handBack()))
 onHide(proc() = (if sending and hidden(): handBack()))
-onResize(dots)
+onResize(grain)
 
 label()
 layout()
@@ -1300,10 +1558,8 @@ proc firmware() =
     along = 0
   held = newSeq[Colour](solo.lights)
   for i in 0 ..< solo.lights:
-    let
-      c = solo.colour(i, int(along * 255))
-      to = if wound and ($$"base").checked: solo.lights - 1 - i else: i
-    for j in 0 .. 2: held[to][j] = c[j].float
+    let c = solo.colour(i, int(along * 255))
+    for j in 0 .. 2: held[i][j] = c[j].float
   outC.plot(outI, held)
   broadcast held
 

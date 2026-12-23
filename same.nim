@@ -24,7 +24,7 @@ proc check(name: string; shape: Shape; across: int; how: Dither) =
     swap(a, b)
     for v in a: hash = (hash * 31 + v.int) mod 1_000_003
   echo name, " ", how, " ", hash
-  let file = box.squeeze(20_000).pack(shape, Look(fps: 20))
+  let file = box.squeeze(20_000).pack(shape, Look(fps: 20, cellOf: @[0]))
   var player = Player(dice: d)
   doAssert player.open(file)
   hash = file.len
@@ -55,7 +55,8 @@ proc checkStage(clump: int; how: Dither) =
     delays.add 4 + t mod 3
   let loop = initLoop(frames, delays, 30, 30)
   let clip = loop.gif
-  var look = Look(fps: 25, clump: clump, dither: how, shades: 3, reversed: true, clipSize: clip.len)
+  var look = Look(fps: 25, dither: how, shades: 3, clipSize: clip.len)
+  for i in 0 ..< 900: look.cellOf.add(if i < 20: Off else: (899 - i) div clump)
   for v in 0 .. 6:
     look.bright[v] = v / 6
     look.colours[v] = [uint8(v * 40), uint8(v * 20), uint8(255 - v * 30)]

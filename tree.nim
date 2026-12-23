@@ -1,10 +1,11 @@
-## A string of lights wound round a cone, as on a Christmas tree.
+## A string of lights wound evenly round a cone, as on a Christmas tree: what to
+## go by until the real one has been measured (survey.nim).
 ##
 ## Number the lights from the tip down and the string is a raster scan with no
 ## flyback: `left` and `right` are the next lights along, and `above` is one
 ## turn back. Only the length of a row changes, growing towards the bottom.
 import std/math
-import dreambox, dither, scenes
+import dreambox, lay
 
 type
   Tree* = object
@@ -47,50 +48,8 @@ func place*(tree: Tree; i: int): tuple[angle, down, radius: float] =
   let u = tree.along(i)
   (2 * PI * (tree.turns * u + tree.twist), pow(u, 1.25), tree.width / 2 * pow(u, tree.taper))
 
-type Mapping* = object
-  ## How a picture is laid on the tree.
-  above*: bool                    # laid over it like a disc, or wrapped round it
-  zoom*: float                    # 2 = the picture twice as big
-  right*, down*: float            # shift, in pictures
-  open*: float                    # from above: 0 = as seen, 1 = the middle spread out
-  spun*: float                    # turns the picture has been rotated
-
-func fold(v: float): float =
-  ## Past an edge the picture carries on as its own reflection.
-  let t = abs(v) - 2 * floor(abs(v) / 2)
-  if t > 1: 2 - t else: t
-
-func sample(pic: Picture; u, v: float): float =
-  ## Brightness at 0..1 across and down, blended from the nearest four.
-  let
-    x = fold(u) * (pic.w - 1).float
-    y = fold(v) * (pic.h - 1).float
-    (x0, y0) = (int(x), int(y))
-    (x1, y1) = (min(pic.w - 1, x0 + 1), min(pic.h - 1, y0 + 1))
-    (fx, fy) = (x - x0.float, y - y0.float)
-  (pic[x0, y0] * (1 - fx) + pic[x1, y0] * fx) * (1 - fy) +
-    (pic[x0, y1] * (1 - fx) + pic[x1, y1] * fx) * fy
-
-func cover*(tree: Tree; pic: Picture; m: Mapping; dst: var Light) =
-  ## From above, the tip is the middle of the picture and the front of the tree
-  ## is its bottom edge. Wrapped, the picture appears once on the front and
-  ## mirrored on the back, so there is no seam.
-  for i in 0 ..< tree.lights:
-    let
-      (facing, down, _) = tree.place(i)
-      angle = facing + 2 * PI * m.spun
-    if m.above:
-      let
-        far = pow(tree.along(i), tree.taper * (1 - m.open) + 0.5 * m.open) / 2 / m.zoom
-        side = min(pic.w, pic.h).float               # keep circles round
-        x = far * sin(angle) * side / pic.w.float
-        y = far * cos(angle) * side / pic.h.float
-      dst[i] = pic.sample(0.5 + x - m.right, 0.5 + y - m.down)
-    else:
-      let x = 0.5 + arcsin(sin(angle)) / PI / m.zoom - m.right
-      # Turns are far apart, so each light stands for the height around it.
-      var sum = 0.0
-      for step in -2 .. 2:
-        let y = clamp(down + step.float / 5 / tree.turns, 0.0, 1.0)
-        sum += pic.sample(x, 0.5 + (y - 0.5) / m.zoom - m.down)
-      dst[i] = sum / 5
+func spots*(tree: Tree; fromBase: bool): seq[Spot] =
+  ## Where each light is, in the order they're wired: from the bottom, or the top.
+  for k in 0 ..< tree.lights:
+    let (angle, down, radius) = tree.place(if fromBase: tree.lights - 1 - k else: k)
+    result.add Spot(on: true, turn: angle / (2 * PI), down: down, radius: radius / (tree.width / 2))

@@ -1,27 +1,27 @@
 ## Plays a dream file. This is the part that runs on a microcontroller.
 ##
-##   header   "DRMB", version 2, levels, flags (1 = the first light is the last
-##            cell), frames a second, cells (u16), lights per cell, dither,
-##            shades (0 = show the levels as they are), 3 spare;
+##   header   "DRMB", version 3, levels, 0, frames a second, cells (u16), 0,
+##            dither, shades (0 = show the levels as they are), 0,
+##            lights (u16);
 ##            seven sRGB colours, for the shades or else the levels;
 ##            1 spare; how bright each level is, for dithering (7 x u16);
 ##            the level of each colour in the clip's palette (64);
 ##            the clip's size in bytes (u32), 0 = there's no clip        120 bytes
-##   shape    for each cell: above (u16), below (u16), 65535 = nobody;
-##            zone in the low 4 bits, 16 = no left, 32 = no right;
-##            place in an 8 x 8 pattern, x + 8 y                         6 each
+##   shape    for each cell: above, below, left, right (4 x u16, 65535 =
+##            nobody), zone, place in an 8 x 8 pattern (x + 8 y)        10 each
+##   lights   the cell of each light, as wired (u16), 65535 = off        2 each
 ##   seed     "DRM1", levels, 0, rows in each of the four tables (4 x u16),
 ##            remembered share of each level (7 x u16)                  28 bytes
 ##            rows, sorted by key: key in the low 20 bits, then seven
 ##            4-bit weights                                              6 each
 ##
-## All numbers are little-endian. Left and right are the cells before and after.
+## All numbers are little-endian.
 ## The clip is a GIF from gif.nim, in a file of its own: see stage.nim.
 import dreambox
 
 const
   FileHeader* = 120
-  CellBytes = 6
+  CellBytes = 10
   SeedHeader* = 28
   RowBytes* = 6
   Nobody = 65535
@@ -30,6 +30,8 @@ const
 type Player* = object
   cells*: int                     # 0 = nothing open
   levels*: int
+  lights*: int
+  map: int                        # where the lights' cells start in the file
   rows: int                       # where the seed's rows start in the file
   first: array[Tables + 1, int]   # each table's first row, and the end
   target, now: Shares
@@ -42,9 +44,7 @@ func reads(b: openArray[uint8]; at: int; text: string): bool =
     if b[at + i] != uint8(c): return false
   true
 
-func reversed*(file: openArray[uint8]): bool = (file[6] and 1) != 0
 func fps*(file: openArray[uint8]): int = max(1, file[7].int)
-func clump*(file: openArray[uint8]): int = max(1, file[10].int)
 func dither*(file: openArray[uint8]): int = file[11].int
 func shades*(file: openArray[uint8]): int = file[12].int
 func colour*(file: openArray[uint8]; shade, channel: int): uint8 = file[16 + 3 * shade + channel]
@@ -52,36 +52,33 @@ func bright*(file: openArray[uint8]; level: int): Real = Real(file.u16(38 + 2 * 
 func levelOf*(file: openArray[uint8]; ink: int): int = file[52 + ink].int
 func clipSize*(file: openArray[uint8]): int = file.u16(116) or file.u16(118) shl 16
 
-func above*(file: openArray[uint8]; cell: int): int =
-  result = file.u16(FileHeader + cell * CellBytes)
+func neighbour(file: openArray[uint8]; cell, which: int): int {.inline.} =
+  result = file.u16(FileHeader + cell * CellBytes + 2 * which)
   if result == Nobody: result = Off
-func below*(file: openArray[uint8]; cell: int): int =
-  result = file.u16(FileHeader + cell * CellBytes + 2)
-  if result == Nobody: result = Off
-func left*(file: openArray[uint8]; cell: int): int =
-  if (file[FileHeader + cell * CellBytes + 4] and 16) != 0: Off else: cell - 1
-func right*(file: openArray[uint8]; cell: int): int =
-  if (file[FileHeader + cell * CellBytes + 4] and 32) != 0: Off else: cell + 1
-func pattern*(file: openArray[uint8]; cell: int): int = file[FileHeader + cell * CellBytes + 5].int
+func above*(file: openArray[uint8]; cell: int): int = file.neighbour(cell, 0)
+func below*(file: openArray[uint8]; cell: int): int = file.neighbour(cell, 1)
+func left*(file: openArray[uint8]; cell: int): int = file.neighbour(cell, 2)
+func right*(file: openArray[uint8]; cell: int): int = file.neighbour(cell, 3)
+func zone(file: openArray[uint8]; cell: int): int = file[FileHeader + cell * CellBytes + 8].int and 15
+func pattern*(file: openArray[uint8]; cell: int): int = file[FileHeader + cell * CellBytes + 9].int
 
 func open*(p: var Player; file: openArray[uint8]): bool =
   ## Everything in the file is checked here, once, so `dream` needn't.
   p.cells = 0
-  if file.len < FileHeader + SeedHeader or not file.reads(0, "DRMB") or file[4] != 2: return
+  if file.len < FileHeader + SeedHeader or not file.reads(0, "DRMB") or file[4] != 3: return
   let
     cells = file.u16(8)
+    lights = file.u16(14)
     levels = file[5].int
-    seed = FileHeader + cells * CellBytes
-  if cells < 1 or cells > MostCells or levels < 2 or levels > MaxLevels: return
-  if file.len < seed + SeedHeader: return
-  for i in 0 ..< cells:
-    let
-      above = file.u16(FileHeader + i * CellBytes)
-      below = file.u16(FileHeader + i * CellBytes + 2)
-    if above != Nobody and above >= i: return     # must be done already
-    if below != Nobody and below >= cells: return
-  if (file[FileHeader + 4] and 16) == 0: return             # nothing before the first
-  if (file[seed - 2] and 32) == 0: return                   # or after the last
+    map = FileHeader + cells * CellBytes
+    seed = map + lights * 2
+  if cells < 1 or cells > MostCells or lights < 1 or lights > MostCells: return
+  if levels < 2 or levels > MaxLevels or file.len < seed + SeedHeader: return
+  for i in 0 ..< cells:                             # above and left must be done already
+    if file.above(i) >= i or file.left(i) >= i: return
+    if file.below(i) >= cells or file.right(i) >= cells: return
+  for i in 0 ..< lights:
+    if file.u16(map + 2 * i) != Nobody and file.u16(map + 2 * i) >= cells: return
   if file.shades == 1 or file.shades > MaxLevels: return
   if not file.reads(seed, "DRM1") or file[seed + 4].int != levels: return
   for t in 0 ..< Tables: p.first[t + 1] = p.first[t] + file.u16(seed + 6 + 2 * t)
@@ -92,7 +89,13 @@ func open*(p: var Player; file: openArray[uint8]): bool =
     p.now[v] = p.target[v]
   p.levels = levels
   p.cells = cells
+  p.lights = lights
+  p.map = map
   true
+
+func cellOf*(p: Player; file: openArray[uint8]; light: int): int {.inline.} =
+  result = file.u16(p.map + 2 * light)
+  if result == Nobody: result = Off
 
 func find(p: Player; file: openArray[uint8]; table, key: int): int =
   ## Where this key's row is, or -1.
@@ -118,18 +121,15 @@ func dream*(p: var Player; file, old: openArray[uint8]; new: var openArray[uint8
     var v = 0
     if mix > 0 and p.dice.roll < mix: v = live[cell].int
     else:
-      let
-        at = FileHeader + cell * CellBytes
-        up = file.u16(at)
-        down = file.u16(at + 2)
-        place = file[at + 4].int
-        seen = key(
-          me = old[cell].int,
-          below = (if down == Nobody: Edge else: old[down].int),
-          left = (if (place and 16) != 0: Edge else: new[cell - 1].int),
-          above = (if up == Nobody: Edge else: new[up].int),
-          right = (if (place and 32) != 0: Edge else: old[cell + 1].int),
-          zone = place and 15)
+      func at(frame: openArray[uint8]; c: int): int {.inline.} =
+        if c == Off: Edge else: frame[c].int
+      let seen = key(
+        me = old[cell].int,
+        below = old.at(file.below(cell)),
+        left = new.at(file.left(cell)),
+        above = new.at(file.above(cell)),
+        right = old.at(file.right(cell)),
+        zone = file.zone(cell))
       for t in 0 ..< Tables:                      # forget, until something's remembered
         let row = p.find(file, t, seen.low(t))
         if row < 0: continue
