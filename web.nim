@@ -1,6 +1,6 @@
 ## The browser front end: buttons, video in, pixels out. The box itself is in dreambox.nim.
 import std/[math, strutils, sugar]
-import dreambox, dither, scenes, palette, tree, packets, seed
+import dreambox, dither, scenes, palette, tree, packets, player, seed
 
 # --- the few bits of the browser it needs ---
 
@@ -79,6 +79,22 @@ proc open(heard: proc()): Socket {.importjs: """
   (heard => {const s = new WebSocket('ws://' + location.host + '/ws'); s.onmessage = e => {if (e.data === 'pong') heard()}; return s})(#)""".}
 proc send(s: Socket, m: Message) {.importjs: "#.send(#)".}
 proc send(s: Socket, b: cstring) {.importjs: "#.send(#)".}
+proc install(name: cstring, file: Raw, done: proc(news: cstring)) {.importjs: """
+  (async (name, file, done) => {
+    try {
+      const form = new FormData();
+      form.append('data', new Blob([file]), name + '.drm');
+      const sent = await fetch('/upload', {method: 'POST', body: form});
+      if (!sent.ok) return done('WLED refused the file: ' + await sent.text());
+      const effects = await (await fetch('/json/effects')).json();
+      const fx = effects.findIndex(e => e.split('@')[0] === 'Dreambox');
+      if (fx < 0) return done(name + '.drm is on the controller, but this WLED has no Dreambox effect yet.');
+      await new Promise(r => setTimeout(r, 500));
+      await fetch('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({on: true, seg: {id: 0, frz: false, fx, sx: 128, n: name}})});
+      done('The tree is dreaming ' + name + ' by itself. You can close this page.');
+    } catch (e) { done('That did not get through: ' + e.message); }
+  })(#, #, #)""".}
 proc search(done: proc(names, addresses: seq[cstring])) {.importjs: """
   (done => fetch('/wleds').then(r => r.json())
     .then(l => done(l.map(w => w.name), l.map(w => w.address)), () => done([], [])))(#)""".}
@@ -154,7 +170,8 @@ var
   lo, hi: float                 # the clip's own black and white
   box: Box
   squeezed = false              # dream from a small copy, as the controller would
-  copy: Seed
+  copy: Bytes                   # a dream file, as the controller would have it
+  copyPlayer: Player
   copySeen = 0                  # how much the box knew when it was made
   show: Show
   ramp: Ramp
@@ -443,9 +460,17 @@ proc glide() =
   timer = every(nudge, 50)
 
 proc makeCopy() =
-  copy = box.squeeze(($$"budget").value.num * 1000)
+  ## Pack the dream into a file, colours and all, and play it from there.
+  var colours: array[MaxLevels, array[3, uint8]]
+  for v, c in shadesOf(box.levels):
+    if v < box.levels:
+      for j in 0 .. 2: colours[v][j] = uint8(clamp(c[j], 0.0, 255.0))
+  copy = box.squeeze(($$"budget").value.num * 1000).pack(
+    shape, colours, wound and ($$"base").checked, 25)
+  copyPlayer.dice = initDice(seed())
+  discard copyPlayer.open(copy)
   copySeen = box.seen
-  ($$"size").textContent = cstring("Dreaming from " & formatFloat(copy.bytes.len / 1000, ffDecimal, 1) & " KB.")
+  ($$"size").textContent = cstring("Dreaming from " & formatFloat(copy.len / 1000, ffDecimal, 1) & " KB.")
 
 proc dreamFromStatic() =
   fromStatic = false
@@ -471,7 +496,7 @@ proc tick() =
     let mix = if cableOut: 0.0 else: pow(1 - dreaming() / 100, 2.5)
     if squeezed:
       if copySeen == 0 or box.seen > copySeen + copySeen div 4: makeCopy()
-      copy.dream(shape, view, next, last, mix, dice)
+      copyPlayer.dream(copy, view, next, last, mix)
     else: box.dream(view, next, last, mix, dice)
   swap(view, next)
   held = paint(outC, outI, view, if running: 0.55 else: 1.0)
@@ -795,6 +820,22 @@ if served():                                        # who gave us this page?
   if not sending: handBack()
   ($$"send").pressed(sending)
   ($$"air").textContent = if sending: "Connecting." else: "Not sending.")
+($$"install").on("click", proc(e: Ev) =
+  var name = ""
+  for c in $($$"dream").value:                      # a safe file name
+    if c in {'a'..'z', '0'..'9', '-'}: name.add c
+    elif c in {'A'..'Z'}: name.add c.toLowerAscii
+  if name == "" or warming or box.seen < 100:
+    ($$"installed").textContent = "Give it a name, and let it watch for a while first."
+    return
+  makeCopy()
+  if sending:                                       # the tree can't do both
+    sending = false
+    handBack()
+    ($$"send").pressed(false)
+    air "Not sending."
+  ($$"installed").textContent = "Uploading."
+  install(cstring(name), copy.raw) do (news: cstring): ($$"installed").textContent = news)
 for tight in [false, true]:
   capture tight:
     ($$(if tight: cstring"tight" else: "roomy")).on("click", proc(e: Ev) =

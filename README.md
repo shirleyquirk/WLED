@@ -51,7 +51,9 @@ and JavaScript builds dream identical frames.
 | `terminal.nim`, `web.nim`, `page.html` | The two front ends |
 | `packets.nim` | The three ways WLED takes pixels |
 | `wled.nim`, `serve.nim` | Finding WLED controllers, and the bridge from the page to them |
-| `seed.nim` | A dream squeezed from 9 MB to a few tens of KB, for a microcontroller |
+| `seed.nim` | Squeezes a dream from 9 MB to a file of a few tens of KB |
+| `player.nim` | Plays that file. The page and the controller both run this. |
+| `controller.nim`, `cpp.nims` | The player as C++, for the WLED add-on |
 | `same.nim` | Prints 32 checksums. A port that prints the same 32 is right. |
 
 ## Known gaps
