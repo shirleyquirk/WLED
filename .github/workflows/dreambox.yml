@@ -36,7 +36,6 @@ jobs:
       with:
         path: |
           ~/.platformio/.cache
-          ~/.buildcache
         key: dreambox-${{ hashFiles('platformio.ini') }}
     - name: Build
       env:
@@ -45,7 +44,7 @@ jobs:
     - name: Compare it with the official firmware
       run: |
         mkdir zip
-        mv build_output/release/WLED_0.15.4_ESP32.bin zip/WLED_0.15.4_ESP32_dreambox.bin
+        cp .pio/build/esp32dev/firmware.bin zip/WLED_0.15.4_ESP32_dreambox.bin
         curl -sSfL -o zip/WLED_0.15.4_ESP32_official.bin https://github.com/wled/WLED/releases/download/v0.15.4/WLED_0.15.4_ESP32.bin
         python3 usermods/dreambox/test/compare.py zip/WLED_0.15.4_ESP32_dreambox.bin zip/WLED_0.15.4_ESP32_official.bin
         sha256sum zip/*
