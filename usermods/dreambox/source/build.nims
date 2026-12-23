@@ -11,7 +11,8 @@ doAssert gorge(tmp / "same") == gorge("node " & tmp / "same.js"), "native and JS
 exec "nim c --hints:off --warnings:off -d:release -o:" & tmp / "surveyed -r surveyed.nim"
 exec "nim js --hints:off -d:danger -o:" & tmp / "web.js web.nim"
 # So one copy can be told from another: a number that goes up with every commit.
-let build = "build " & $(parseInt(gorge("git rev-list --count HEAD")) +
+# This folder's commits, after the 21 from before it moved into WLED.
+let build = "build " & $(21 + parseInt(gorge("git rev-list --count HEAD -- .")) +
   ord(gorge("git status --porcelain -- . ':!index.html'") != "")) & ", " & gorge("date +'%-d %b %H:%M'")
 # Space on the controller is short, so squash the script if terser is about
 # (npm install -g terser).
