@@ -34,12 +34,14 @@ class DreamboxUsermod : public Usermod {
   static constexpr size_t MAX_FILE = 120000;
   static constexpr size_t HEADER = 120;               // of a dream file: see player.nim
   static constexpr unsigned long IDLE_MS = 1000;      // without use, before the memory goes back
+  static constexpr unsigned long TURN_MS = 1000;      // at least this long before loading another
 
   int _lights = 0;                                    // 0 = nothing in memory
   bool _painted = false;                              // using a WLED palette
   char _playing[36] = "";                             // file in memory
   char _problem[40] = "";                             // for the Info page
   unsigned long _usedAt = 0;
+  unsigned long _lookedAt = 0;
   unsigned long _steppedAt = 0;
   volatile bool _updating = false;                    // a firmware update wants the memory
 
@@ -137,6 +139,10 @@ class DreamboxUsermod : public Usermod {
     const byte files = cacheInvalidate;
     if (!_looked || _seenFiles != files || _seenSlider != SEGMENT.intensity ||
         strncmp(_seenName, name, sizeof(_seenName) - 1) != 0) {
+      // Two segments, or a fade between two dreams, would have it reading the
+      // flash on every frame. Take turns, and not often.
+      if (_looked && millis() - _lookedAt < TURN_MS) return _lights > 0;
+      _lookedAt = millis();
       const bool newFiles = _seenFiles != files;
       _looked = true;
       _seenFiles = files;
@@ -194,8 +200,9 @@ class DreamboxUsermod : public Usermod {
   }
 
   // Gives the memory back when another effect is playing, or for an update.
+  // After a failure too, so that coming back to the effect tries again.
   void loop() override {
-    if (_lights && (_updating || millis() - _usedAt > IDLE_MS)) {
+    if (_looked && (_updating || millis() - _usedAt > IDLE_MS)) {
       forget();
       _looked = false;
     }

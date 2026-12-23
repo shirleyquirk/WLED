@@ -85,32 +85,49 @@ proc tellWled*(json: cstring, done: proc(trouble: cstring)) {.importjs: """
       body: json, keepalive: true, signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined})
     .then(r => done(r.ok ? '' : 'error ' + r.status), () => done('no answer')))(#, #)""".}
 proc probe*(done: proc(version: float, arch, about: cstring, freeKB: int)) {.importjs: """
-  (done => fetch('/json/info').then(r => r.json())
+  (done => (async () => {
+      for (let tries = 0; ; tries++) try {            // it's busy now and then
+        const r = await fetch('/json/info', {cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined});
+        if (r.ok || r.status === 404) return await r.json(); else throw new Error(r.status)
+      } catch (e) {if (tries === 3 || e instanceof SyntaxError) throw e; await new Promise(r => setTimeout(r, 1000))}})()
     .then(i => done(parseFloat(i.ver) || 0, i.arch || '', 'WLED ' + i.ver + (i.release ? ', ' + i.release : '') + (i.brand && i.brand !== 'WLED' ? ', ' + i.brand : '') + (i.u && i.u.Dreambox ? ', Dreambox firmware ' + String(i.u.Dreambox[0]).split(':')[0] : ''), i.fs ? i.fs.t - i.fs.u : 0), () => done(-1, '', '', 0)))(#)""".}
 proc open*(heard: proc()): Socket {.importjs: """
   (heard => {const s = new WebSocket('ws://' + location.host + '/ws'); s.onmessage = e => {if (e.data === 'pong') heard()}; return s})(#)""".}
 proc send*(s: Socket, m: Message) {.importjs: "#.send(#)".}
 proc send*(s: Socket, b: cstring) {.importjs: "#.send(#)".}
-proc upload*(names: seq[cstring], files: seq[Raw], state: cstring, done: proc(trouble: cstring)) {.importjs: """
+proc upload*(names: seq[cstring], files: seq[Raw], state: cstring, done: proc(trouble: cstring, freeKB: int)) {.importjs: """
   (async (names, files, state, done) => {
+    // Nothing is taken on trust: WLED says yes to a file before it has tried to store it.
     const rest = ms => new Promise(r => setTimeout(r, ms));
-    const tell = s => fetch('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: s});
+    const ask = (path, ms, more) => fetch(path, {cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined, ...more});
+    const firmly = async (path, more) => {           // it's too busy now and then
+      for (let tries = 0; ; tries++) try {
+        const r = await ask(path, 8000, more); if (!r.ok) throw new Error('error ' + r.status); return await r.json()
+      } catch (e) {if (tries === 3) throw e; await rest(1000)}};
+    const tell = s => firmly('/json/state', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: s});
+    const sizes = async () => new Map((await firmly('/edit?func=list')).map(f => [f.name.replace('/', ''), f.size]));
+    const free = async () => {const {fs} = await firmly('/json/info'); return fs.t - fs.u};
+    let trouble = '', left = -1;
     try {
+      const had = await sizes(), need = files.reduce((sum, file, i) => sum + file.length - (had.get(names[i]) || 0), 0) / 1000;
+      left = await free();
+      if (need > left - 100) throw new Error('it needs ' + Math.ceil(need) + ' KB and there is room for ' + Math.max(0, Math.floor(left - 100)) + '. Delete something at /edit');
       if (state) {await tell('{"seg":{"id":0,"fx":0}}'); await rest(1500)}      // let go of any old file first
       for (const [i, file] of files.entries()) {
         const form = new FormData();
         form.append('data', new Blob([file]), names[i]);
-        const sent = await fetch('/upload', {method: 'POST', body: form});
-        if (!sent.ok) return done('WLED refused ' + names[i] + ': ' + await sent.text());
-        const list = await fetch('/edit?func=list', {cache: 'no-store'}).then(r => r.json()).catch(() => []);
-        const there = list.find(f => f.name.replace('/', '') === names[i]);
-        if (there && there.size !== file.length) return done('Only part of ' + names[i] + ' arrived. The controller may be full: delete something at /edit.');
+        const sent = await ask('/upload', 90000, {method: 'POST', body: form});
+        if (!sent.ok) throw new Error('WLED refused ' + names[i] + ', ' + await sent.text());
+        if ((await sizes()).get(names[i]) !== file.length) throw new Error('not all of ' + names[i] + ' arrived');
       }
       await rest(500);
       if (state) await tell(state);
-      done('');
-    } catch (e) { done('That did not get through: ' + e.message); }
+      left = await free();
+    } catch (e) { trouble = 'That did not get through: ' + (e.name === 'TimeoutError' ? 'no answer' : e.message) + '.'; }
+    done(trouble, left);
   })(#, #, #, #)""".}
+proc freeze*(yes: bool) {.importjs: "for (const e of document.querySelector('main').children) if (!e.classList.contains('stick')) e.inert = #".}
+  ## Everything but the picture stops listening.
 proc effects*(done: proc(names: seq[cstring])) {.importjs: """
   (done => fetch('/json/effects').then(r => r.json()).then(l => done(l.map(e => e.split(String.fromCharCode(64))[0])), () => done([])))(#)""".}
 proc toBytes*(s: string): Bytes =
