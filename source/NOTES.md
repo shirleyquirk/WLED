@@ -53,10 +53,12 @@ lights is caught. That's what the sliders are for.
 - An iPhone loads nothing of a video but its size until it's told to play.
 - In Low Power Mode it won't play one without a tap. `play()` says
   `NotAllowedError`: show that, never swallow it.
-- **Unsolved:** the first iPhone sticks at "Waiting for the video", in Low Power Mode
-  or not. The very first page works on it, so it's a change of ours. Only builds 10
-  (lay everything out again on `loadedmetadata`, tree only) and 17 (the picker takes
-  GIFs too) touched that path. It doesn't happen in WebKit on Linux.
+- **Never assume `play()` worked.** The page used to ask once. If a phone refused,
+  forgot, or undid that, it stuck: "Waiting for the video", or frozen on the first
+  frame in the clip's colours. It came and went, on the first iPhone, and survived
+  a morning of swapping builds. We never saw which of those the phone does, but
+  `test/page` does each on purpose, and two freeze build 20 just so. `footage.nim`
+  now keeps asking until the picture moves, and can tell you what happened.
 - A page served by the controller is http, so it can't use the camera, or decode
   GIFs with `ImageDecoder`. Hence filming with the camera app, and `giffile.nim`.
 
