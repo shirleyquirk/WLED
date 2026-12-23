@@ -2,42 +2,11 @@
 ##
 ## A box's table is 9 MB, but almost all of it is empty or hardly ever used.
 ## A seed keeps the rows seen most often, six bytes each, sorted so they can
-## be found by halving. It can dream but not learn.
-##
-##   header   "DRM1", levels, 0, then rows in each of the four tables (4 x u16)
-##   target   remembered share of each level (7 x u16, out of 65535)
-##   rows     key in the low 20 bits, then seven 4-bit weights: 48 bits
-##
-## All numbers are little-endian.
-import dreambox
+## be found by halving. It can dream but not learn. The format, and the
+## dreaming, are in player.nim.
+import dreambox, player
 
-const
-  RowBytes = 6
-  Header = 28                     # bytes before the first row
-
-type
-  Seed* = object
-    bytes*: seq[uint8]            # exactly what goes in the file
-    levels: int
-    first: array[Tables + 1, int]         # where each table's rows start, and the end
-    target: Shares                # brightness it remembers
-    now: Shares                   # brightness of the dream in progress
-
-func u16(b: seq[uint8]; at: int): int = b[at].int or b[at + 1].int shl 8
-
-func load*(bytes: sink seq[uint8]): Seed =
-  ## A seed from a file's bytes. `levels` is 0 if it isn't one.
-  if bytes.len < Header or bytes[0] != 68 or bytes[1] != 82 or bytes[2] != 77 or
-     bytes[3] != 49: return
-  for t in 0 ..< Tables: result.first[t + 1] = result.first[t] + bytes.u16(6 + 2 * t)
-  if bytes.len != Header + result.first[Tables] * RowBytes: return
-  result.levels = bytes[4].int
-  for v in 0 ..< MaxLevels:
-    result.target[v] = bytes.u16(14 + 2 * v) / 65535
-    result.now[v] = result.target[v]
-  result.bytes = bytes
-
-func squeeze*(box: Box; budget: int): Seed =
+func squeeze*(box: Box; budget: int): seq[uint8] =
   ## The best seed of at most `budget` bytes.
   # Find how often a row must have been seen to earn its place.
   var seen: array[4096, int]                     # rows by sightings, all 4095+ together
@@ -46,7 +15,7 @@ func squeeze*(box: Box; budget: int): Seed =
       seen[min(4095, box.sightings(t, key))] += 1
   var
     least = 4096
-    room = (budget - Header) div RowBytes
+    room = (budget - SeedHeader) div RowBytes
   while least > 4 and room - seen[least - 1] >= 0:
     dec least
     room -= seen[least]
@@ -83,45 +52,23 @@ func squeeze*(box: Box; budget: int): Seed =
     let share = int(box.remembered[v] * 65535 + 0.5)
     bytes.add uint8(share and 255)
     bytes.add uint8(share shr 8)
-  load(bytes & rows)
+  bytes & rows
 
-func find(s: Seed; table, key: int): int =
-  ## Where this key's row starts, or -1.
-  var (lo, hi) = (s.first[table], s.first[table + 1])
-  while lo < hi:
-    let
-      mid = (lo + hi) div 2
-      at = Header + mid * RowBytes
-      k = s.bytes[at].int or s.bytes[at + 1].int shl 8 or (s.bytes[at + 2].int and 15) shl 16
-    if k == key: return at
-    if k < key: lo = mid + 1 else: hi = mid
-  -1
-
-func weight(s: Seed; at, v: int): int {.inline.} =
-  let b = s.bytes[at + 2 + (v + 1) div 2].int
-  if v mod 2 == 0: b shr 4 else: b and 15
-
-proc dream*(s: var Seed; shape: Shape; old: Frame; new: var Frame; live: Frame;
-            mix: float; d: var Dice) =
-  let heat = thermostat(s.target, s.now, s.levels)
-  var tally: Shares
-  for cell in 0 ..< new.len:
-    var v = 0
-    if mix > 0 and d.roll < mix: v = live[cell].int
-    else:
-      let key = look(shape, old, new, cell)
-      for t in 0 ..< Tables:
-        let at = s.find(t, key.low(t))
-        if at < 0: continue
-        var total = 0.0
-        for q in 0 ..< s.levels: total += s.weight(at, q).float * heat[q]
-        var left = d.roll * total
-        while v < s.levels - 1:
-          let w = s.weight(at, v).float * heat[v]
-          if left < w: break
-          left -= w
-          inc v
-        break
-    new[cell] = v.uint8
-    tally[v] += 1
-  s.now.ease(tally, new.len, Settle)
+func pack*(seed: seq[uint8]; shape: Shape; colours: array[MaxLevels, array[3, uint8]];
+           reversed: bool; fps: int): seq[uint8] =
+  ## A whole dream in one file. `reversed` when the first light is the last cell.
+  template word(v: int) =
+    result.add uint8(v and 255)
+    result.add uint8(v shr 8 and 255)
+  result = @[68'u8, 82, 77, 66, 1, seed[4], uint8(ord(reversed)), uint8(fps)]
+  word shape.len
+  for c in colours:
+    for v in c: result.add v
+  result.add 0
+  for i in 0 ..< shape.len:
+    word(if shape.above[i] == Off: 0xFFFF else: shape.above[i])
+    word(if shape.below[i] == Off: 0xFFFF else: shape.below[i])
+    # The player takes left and right to be the lights before and after.
+    result.add uint8(shape.zone[i] + (if shape.left[i] == Off: 16 else: 0) +
+                     (if shape.right[i] == Off: 32 else: 0))
+  result.add seed

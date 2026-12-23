@@ -13,6 +13,7 @@
 ## the parts that need a fixed-point format.
 
 type
+  Real* = (when defined(float32only): float32 else: float)   # for small processors
   Frame* = seq[uint8]           # grey levels 0 ..< levels, one per cell
   Shape* = object
     ## Who is next to whom. Cells are done in order, so number them such that
@@ -27,7 +28,7 @@ const
   Off* = -1                     # no neighbour that way
   CellBits = 3
   Row = 1 shl CellBits          # counters per context, one per grey level
-  Edge = Row - 1                # the spare code: a neighbour off the panel
+  Edge* = Row - 1               # the spare code: a neighbour off the panel
   MaxLevels* = Edge
 
   # Every context is the low bits of one key, so forgetting the least useful
@@ -40,12 +41,13 @@ const
     for i, bits in Bits: base[i + 1] = base[i] + 1 shl bits
     base
 
-  SlowestRate = 0.002           # the remembered brightness never stops learning
-  Settle* = 0.2                 # how fast the dream's own brightness is tracked
-  Tiny = 0.002                  # keeps the thermostat finite for unseen levels
+  SlowestRate: Real = 0.002           # the remembered brightness never stops learning
+  Settle*: Real = 0.2                 # how fast the dream's own brightness is tracked
+  Tiny: Real = 0.002                  # keeps the thermostat finite for unseen levels
 
 type
-  Shares* = array[MaxLevels, float]       # one number per grey level
+  Shares* = array[MaxLevels, Real]        # one number per grey level
+  Weights* = array[MaxLevels, int]        # how often each level came next
   Context = array[Bits.len, int]          # where in `count` each context starts
   Box* = ref object
     shape: Shape
@@ -85,38 +87,41 @@ func panel*(w, h: int): Shape =
 
 func initDice*(seed: uint32): Dice = Dice(state: if seed == 0: 1'u32 else: seed)
 
-func roll*(d: var Dice): float =
+func roll*(d: var Dice): Real =
   ## 0 <= roll < 1: the top 24 bits of xorshift32. (Taking the top bits also
   ## sidesteps Nim's JS backend, whose uint32 xor can come out negative.)
   d.state = d.state xor (d.state shl 13)
   d.state = d.state xor (d.state shr 17)
   d.state = d.state xor (d.state shl 5)
-  float(d.state shr 8) / 16777216.0
+  Real(d.state shr 8) / 16777216.0
 
 func noise*(f: var Frame; d: var Dice; levels: int) =
-  for c in f.mitems: c = uint8(int(d.roll * levels.float))
+  for c in f.mitems: c = uint8(int(d.roll * Real(levels)))
 
 # --- the box ---
 
 proc newBox*(shape: Shape; levels: range[2 .. MaxLevels] = MaxLevels): Box =
   result = Box(shape: shape, levels: levels)
-  for v in 0 ..< levels: result.now[v] = 1 / levels
+  for v in 0 ..< levels: result.now[v] = Real(1) / Real(levels)
 
 func at(f: Frame; cell: int): int {.inline.} =
   if cell == Off: Edge else: f[cell].int
 
-func look*(s: Shape; old, new: Frame; cell: int): int {.inline.} =
-  ## What a cell sees, packed into one key. `old` is the last frame. `new` is
-  ## this one, finished only as far as this cell, so it can see the neighbours
-  ## to the left and above. The order of the key, most useful first, is a
-  ## judgement by eye, not a measurement.
+func key*(me, below, left, above, right, zone: int): int {.inline.} =
+  ## What a cell sees, packed into one number, most useful first. That order is
+  ## a judgement by eye, not a measurement.
+  me or below shl 3 or left shl 6 or above shl 9 or right shl 12 or zone shl 15
+
+func look(s: Shape; old, new: Frame; cell: int): int {.inline.} =
+  ## `old` is the last frame. `new` is this one, finished only as far as this
+  ## cell, so it can see the neighbours to the left and above.
   let
     me = old[cell].int
     below = old.at(s.below[cell])
     left = new.at(s.left[cell])
     above = new.at(s.above[cell])
     right = old.at(s.right[cell])
-  me or below shl 3 or left shl 6 or above shl 9 or right shl 12 or s.zone[cell] shl 15
+  key(me, below, left, above, right, s.zone[cell])
 
 func low*(key, table: int): int {.inline.} =
   ## The part of a key that each table goes by.
@@ -125,9 +130,9 @@ func low*(key, table: int): int {.inline.} =
 func find(ctx: var Context; key: int) =
   for i in 0 ..< Bits.len: ctx[i] = (Base[i] + key.low(i)) * Row
 
-func ease*(shares: var Shares; tally: Shares; cells: int; rate: float) =
+func ease*(shares: var Shares; tally: Shares; cells: int; rate: Real) =
   ## Move each level's share of the lights towards this frame's.
-  for v, share in shares.mpairs: share += rate * (tally[v] / cells.float - share)
+  for v, share in shares.mpairs: share += rate * (tally[v] / Real(cells) - share)
 
 proc learn*(box: Box; old, new: Frame) =
   inc box.seen
@@ -143,7 +148,7 @@ proc learn*(box: Box; old, new: Frame) =
         for q in 0 ..< box.levels:
           box.count[row + q] = box.count[row + q] shr 1
       inc box.count[row + v]
-  box.target.ease(tally, new.len, max(1 / box.seen, SlowestRate))
+  box.target.ease(tally, new.len, max(Real(1) / Real(box.seen), SlowestRate))
 
 func recall(box: Box; ctx: Context): int =
   ## The most specific memory with enough sightings behind it.
@@ -153,14 +158,14 @@ func recall(box: Box; ctx: Context): int =
     for v in 0 ..< box.levels: total += box.count[row + v].int
     if total >= Need[i]: return
 
-func pick(box: Box; row: int; heat: Shares; d: var Dice): int =
+func pick*(weights: Weights; heat: Shares; levels: int; d: var Dice): int =
   ## Roll a level, weighted by how often it was seen and by the thermostat.
-  var total = 0.0
-  for v in 0 ..< box.levels: total += box.count[row + v].float * heat[v]
+  var total: Real = 0
+  for v in 0 ..< levels: total += Real(weights[v]) * heat[v]
   if total == 0: return 0
   var left = d.roll * total
-  while result < box.levels - 1:
-    let weight = box.count[row + result].float * heat[result]
+  while result < levels - 1:
+    let weight = Real(weights[result]) * heat[result]
     if left < weight: return
     left -= weight
     inc result
@@ -171,7 +176,7 @@ func thermostat*(target, now: Shares; levels: int): Shares =
   ## and hold back those it has too many of.
   for v in 0 ..< levels: result[v] = (target[v] + Tiny) / (now[v] + Tiny)
 
-proc dream*(box: Box; old: Frame; new: var Frame; live: Frame; mix: float;
+proc dream*(box: Box; old: Frame; new: var Frame; live: Frame; mix: Real;
             d: var Dice) =
   ## `mix` is the share of cells taken from the live video: 0 = cable out.
   let heat = thermostat(box.target, box.now, box.levels)
@@ -184,7 +189,10 @@ proc dream*(box: Box; old: Frame; new: var Frame; live: Frame; mix: float;
       v = live[cell].int
     else:
       ctx.find(look(box.shape, old, new, cell))
-      v = box.pick(box.recall(ctx), heat, d)
+      let row = box.recall(ctx)
+      var weights: Weights
+      for q in 0 ..< box.levels: weights[q] = box.count[row + q].int
+      v = weights.pick(heat, box.levels, d)
     new[cell] = v.uint8
     tally[v] += 1
   box.now.ease(tally, new.len, Settle)
