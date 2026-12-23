@@ -140,4 +140,4 @@ proc seed*(): uint32 {.importjs: "(Date.now() % 2147483647 + 1)".}
 proc num*(s: cstring): int {.importjs: "(+#)".}
 proc pretty*(n: int): cstring {.importjs: "#.toLocaleString()".}
 
-proc later*(f: proc()) {.importjs: "setTimeout(#, 30)".}
+proc later*(f: proc(), ms = 30) {.importjs: "setTimeout(#, #)".}

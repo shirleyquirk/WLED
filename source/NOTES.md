@@ -61,6 +61,11 @@ lights is caught. That's what the sliders are for.
   `test/page` does all of those on purpose, and at random, and build 20 sticks just
   so. `footage.nim` keeps asking until the picture moves, opens it again if it
   doesn't, and can tell you what happened.
+- Frame rate when broadcasting is all about how long WLED takes to answer, not
+  about the page (2 to 12 ms a frame on a computer). A frame is two pieces. Waiting for each
+  answer gave 5 frames a second at 80 ms an answer; three pieces on their way at
+  once gives 15. `test/page/test_send.py` measures it. The page shows the delay
+  when it's long. WLED lets its Wi-Fi sleep unless told not to, which adds some.
 - A page served by the controller is http, so it can't use the camera, or decode
   GIFs with `ImageDecoder`. Hence filming with the camera app, and `giffile.nim`.
 
@@ -78,3 +83,12 @@ lights is caught. That's what the sliders are for.
 ## Not yet tried on the real thing
 
 The Dreambox firmware. It passes its tests and has never run on a board.
+
+## To do
+
+- [ ] Work the map out in the page itself, from two real phone videos on the
+      phone. It's in there and passes its tests on a computer, but nobody has done
+      it on an iPhone since the light reader was fixed; the map in use came from
+      `recover`.
+- [ ] Flash the Dreambox firmware. It has never run on a real board.
+- [ ] See what "Disable WiFi sleep" does for the frame rate on the tree.
