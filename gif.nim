@@ -8,13 +8,13 @@ import packets                    # for Bytes
 
 const
   Bits = 6                        # 64 colours
-  Inks* = 1 shl Bits
+  LoopInks* = 1 shl Bits
   MostCodes = 4096
 
 type
   Loop* = object
     width*, height*: int
-    palette*: array[Inks, array[3, uint8]]
+    palette*: array[LoopInks, array[3, uint8]]
     frames*: seq[Bytes]           # a palette number for each light
     delays*: seq[int]             # how long each one shows, in 1/100 s
   Shade = object                  # a colour, to five bits a channel
@@ -54,7 +54,7 @@ func initLoop*(frames: seq[Bytes]; delays: seq[int]; width, height: int): Loop =
       shades.add s
 
   var boxes = @[(0, shades.len)]                    # from, to
-  while boxes.len < Inks:
+  while boxes.len < LoopInks:
     var
       most = 0.0
       which, channel = 0
@@ -93,8 +93,8 @@ func initLoop*(frames: seq[Bytes]; delays: seq[int]; width, height: int): Loop =
 func lzw(gif: var Bytes; frame: Bytes) =
   ## Known runs are a tree: each has a first child, and children have siblings.
   const
-    Clear = Inks
-    Stop = Inks + 1
+    Clear = LoopInks
+    Stop = LoopInks + 1
   var
     child, sibling: array[MostCodes, int]
     last: array[MostCodes, uint8]
@@ -184,3 +184,79 @@ func sides*(lights: int): (int, int) =
   for h in 2 .. lights:
     if h * h > lights: break
     if lights mod h == 0: result = (lights div h, h)
+
+func opened*(file: Bytes): Loop =
+  ## Reads back a file made here. Anything else gives a loop with no frames.
+  const Table = 13 + LoopInks * 3
+  if file.len < Table: return
+  for i, c in "GIF89a":
+    if file[i] != uint8(c): return
+  if file[10] != uint8(0xF0 or Bits - 1): return
+  result.width = file[6].int or file[7].int shl 8
+  result.height = file[8].int or file[9].int shl 8
+  let lights = result.width * result.height
+  if lights < 1 or lights > 4096: return
+  for i, ink in result.palette.mpairs:
+    for c in 0 .. 2: ink[c] = file[13 + i * 3 + c]
+  var
+    at = Table
+    delay = 4
+  template blocks(use: untyped) =
+    ## Runs of up to 255 bytes, each after its length, until an empty one.
+    while at < file.len and file[at] != 0:
+      let ends = min(file.len - 1, at + file[at].int)
+      for i {.inject.} in at + 1 .. ends: use
+      at = ends + 1
+    inc at
+  while at + 9 < file.len:
+    if file[at] == 0x21:                            # an extension
+      if file[at + 1] == 0xF9: delay = max(2, file[at + 4].int or file[at + 5].int shl 8)
+      at += 2
+      blocks: discard i
+    elif file[at] == 0x2C:
+      at += 10
+      if at >= file.len or file[at] != uint8(Bits): break
+      inc at
+      const Clear = LoopInks
+      var
+        frame: Bytes
+        parent: array[MostCodes, int]
+        last: array[MostCodes, uint8]
+        used = Clear + 2
+        size = Bits + 1
+        before = -1                                 # the last code, or none
+        held, bits = 0
+        done = false
+      for v in 0 ..< LoopInks: last[v] = uint8(v)
+      blocks:
+        held = held or file[i].int shl bits
+        bits += 8
+        while bits >= size and not done:
+          let code = held and (1 shl size) - 1
+          held = held shr size
+          bits -= size
+          if code == Clear:
+            used = Clear + 2
+            size = Bits + 1
+            before = -1
+          elif code == Clear + 1 or code > used or (code == used and before < 0): done = true
+          else:
+            var
+              run: Bytes                            # backwards
+              c = if code == used: before else: code
+            while c >= LoopInks:
+              run.add last[c]
+              c = parent[c]
+            run.add uint8(c)
+            for k in countdown(run.high, 0): frame.add run[k]
+            if code == used: frame.add run[^1]      # a run that starts as it ends
+            if before >= 0 and used < MostCodes:
+              parent[used] = before
+              last[used] = run[^1]
+              inc used
+              if used == 1 shl size and size < 12: inc size
+            before = code
+      if frame.len != lights: break
+      result.frames.add frame
+      result.delays.add delay
+    else: break

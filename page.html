@@ -47,6 +47,7 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <button id="fire" aria-pressed="true">Fire</button><button id="sea" aria-pressed="false">Sea</button>
 <label class="file" id="fileL">Your video<input type="file" id="file" accept="video/*"></label>
 </div>
+<div id="savedBox" hidden><p class="lab">Loops on the tree</p><div class="row" id="saved"></div></div>
 <div id="clip" hidden><div class="row"><button id="faithful" aria-pressed="true">Real colours</button><button id="negative" aria-pressed="false">Negative</button></div><p class="soft">With the slider at Watching, your clip simply plays. Negative lights the dark parts, which helps a dark figure against a bright sky.</p></div>
 <div class="row"><button id="play">Pause</button><button id="noise">Start from static</button></div>
 <div class="in"><canvas id="src" width="64" height="40" role="img" aria-label="The incoming video"></canvas><p id="say" aria-live="off"></p></div>
@@ -95,7 +96,7 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 </div>
 <p id="nobridge" class="soft">This copy can't reach your lights, because a secure web page isn't allowed to talk to a plain device at home. Put dreambox.htm on the WLED controller itself: open its address followed by /edit, upload the file, then open its address followed by /dreambox.htm.</p>
 <h2>Record a loop</h2>
-<p>Records what's on the panel into a small file that WLED 16 can play by itself, with no new firmware. A video is recorded once through, from the start.</p>
+<p>Records what's on the panel into a small file that WLED 16 can play by itself, with no new firmware. A video is recorded once through, from the start. A loop on the tree always plays the same. To change it, open it again here, move the slider, and record a new one.</p>
 <div><label class="lab" for="longest"><span>At most</span><span id="longestV">20 seconds</span></label><input type="range" id="longest" min="5" max="60" step="5" value="20"></div>
 <div class="row"><button id="tape">Record</button></div>
 <p id="tapeSay" class="soft"></p>

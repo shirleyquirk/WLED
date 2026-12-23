@@ -100,6 +100,16 @@ proc install(name: cstring, file: Raw, effect: cstring, group: int, missing, suc
       done(success);
     } catch (e) { done('That did not get through: ' + e.message); }
   })(@)""".}
+proc loops(done: proc(names: seq[cstring])) {.importjs: """
+  (done => fetch('/edit?func=list', {cache: 'no-store'}).then(r => r.json())
+    .then(l => done(l.map(f => f.name.replace('/', '')).filter(n => n.endsWith('.gif')).sort()), () => {}))(#)""".}
+proc fetchBytes(path: cstring, done: proc(b: Bytes)) {.importjs: """
+  ((path, done) => fetch(path, {cache: 'no-store'}).then(r => r.ok ? r.arrayBuffer() : new ArrayBuffer(0))
+    .then(b => done(Array.from(new Uint8Array(b))), () => done([])))(#, #)""".}
+proc empty(e: El) {.importjs: "#.replaceChildren()".}
+proc addButton(e: El, value, text: cstring, f: proc(e: Ev)) {.importjs: """
+  ((e, value, text, f) => {const b = document.createElement('button'); b.value = value; b.textContent = text;
+    b.setAttribute('aria-pressed', 'false'); b.addEventListener('click', f); e.append(b)})(@)""".}
 proc search(done: proc(names, addresses: seq[cstring])) {.importjs: """
   (done => fetch('/wleds').then(r => r.json())
     .then(l => done(l.map(w => w.name), l.map(w => w.address)), () => done([], [])))(#)""".}
@@ -123,7 +133,7 @@ type
   Colour = array[3, float]
   Ramp = array[7, Colour]
   Source = enum
-    FromFire, FromSea, FromVideo
+    FromFire, FromSea, FromVideo, FromLoop
   Where = enum
     After, Before
 
@@ -196,6 +206,10 @@ var
   clipAt = 0.0                  # how far through the clip, in seconds
   loop: Loop
   loopFile: Bytes
+  reel: Loop                    # a loop opened again, as something to watch
+  reelOrder: seq[int]           # which frame to show at each tick
+  reelAt = 0
+  reelLight: array[LoopInks, float] # how bright each of its colours counts as
   roomKB = 400                  # the biggest file to make
   copySeen = 0                  # how much the box knew when it was made
   show: Show
@@ -239,7 +253,7 @@ proc dreaming(): int = mixE.value.num
 
 proc playing(): bool =
   ## Showing a clip as it is: no box, no palette.
-  source == FromVideo and faithful and not tinted and dreaming() == 0
+  source in {FromVideo, FromLoop} and faithful and not tinted and dreaming() == 0
 
 proc fromVideo(): bool =
   if vid.readyState < 2: return false
@@ -283,12 +297,70 @@ proc fromVideo(): bool =
         ramp[k][j] += (if primed: 0.05 else: 1.0) * (total[k][j] / n[k].float - ramp[k][j])
   true
 
+proc openReel() =
+  ## Learn a loop's black, white and seven colours, all at once.
+  reelOrder = @[]
+  reelAt = 0
+  var
+    count: array[LoopInks, int]
+    grey: array[LoopInks, float]
+    all = 0
+  for i, frame in reel.frames:
+    for _ in 1 .. max(1, (reel.delays[i] + 2) div 4): reelOrder.add i     # ticks are 1/25 s
+    for ink in frame: inc count[ink]
+    all += frame.len
+  for i, c in reel.palette: grey[i] = 0.3 * c[0].float + 0.59 * c[1].float + 0.11 * c[2].float
+  var
+    order: seq[int]
+    sum = 0
+  for i in 0 ..< LoopInks: order.add i
+  order.sort(proc(a, b: int): int = cmp(grey[a], grey[b]))
+  (lo, hi) = (-1.0, 255.0)
+  for i in order:
+    sum += count[i]
+    if lo < 0 and sum.float > 0.03 * all.float: lo = grey[i]
+    if sum.float >= 0.985 * all.float:
+      hi = grey[i]
+      break
+  hi = max(hi, lo + 12)
+  var
+    total: Ramp
+    n: array[7, float]
+  for i, v in reelLight.mpairs:
+    v = clamp((grey[i] - lo) / (hi - lo), 0.0, 1.0)
+    if negative: v = 1 - v
+    let k = min(6, int(v * 7))
+    n[k] += count[i].float
+    for j in 0 .. 2:
+      let c = reel.palette[i][j].float
+      total[k][j] += count[i].float * (if negative: 255 - c else: c)
+  for k in 0 .. 6:
+    if n[k] > 0:
+      for j in 0 .. 2: ramp[k][j] = total[k][j] / n[k]
+
+proc fromLoop() =
+  ## It's already one colour a light, so there's no picture to lay on the tree.
+  let frame = reel.frames[reelOrder[reelAt]]
+  reelAt = (reelAt + 1) mod reelOrder.len
+  for i in 0 ..< shape.len:
+    light[i] = 0
+    real[i] = [0.0, 0, 0]
+    for k in i * clump ..< (i + 1) * clump:
+      let ink = frame[if ($$"base").checked: Lights - 1 - k else: k]
+      light[i] += reelLight[ink] / clump.float
+      for j in 0 .. 2:
+        let c = reel.palette[ink][j].float
+        real[i][j] += (if negative: 255 - c else: c) / clump.float
+
 proc watch() =
   if source == FromVideo:
     if not fromVideo(): return
+  elif source == FromLoop: fromLoop()
   else: show.next(picture, dice)
-  if wound: (mapping.spun += spin / 60 * 0.04; fir.cover(picture, mapping, light)) else: light = picture.cells
-  if playing():
+  if source == FromLoop: discard
+  elif wound: (mapping.spun += spin / 60 * 0.04; fir.cover(picture, mapping, light))
+  else: light = picture.cells
+  if playing() and source != FromLoop:
     var channel = light
     for j in 0 .. 2:
       if wound: fir.cover(colours[j], mapping, channel) else: channel = colours[j].cells
@@ -658,8 +730,12 @@ proc start() =                                      # forget everything, watch a
   ramp = case source
     of FromFire: FireRamp
     of FromSea: SeaRamp
-    of FromVideo: GreyRamp
+    of FromVideo, FromLoop: GreyRamp
+  if source == FromLoop: openReel()
   if source == FromVideo: mixE.value = "0"
+  elif source == FromLoop:
+    watch()
+    for i, v in last: view[i] = v
   else:
     show = initShow(if source == FromFire: Fire else: Sea)
     for _ in 1 .. 150: show.next(picture, dice)
@@ -761,15 +837,19 @@ proc run(yes: bool) =
   ($$"play").textContent = if yes: "Pause" else: "Play"
   cable()
 
+proc press(group: El, value: cstring) =
+  for b in group.all("button"): b.pressed(b.value == value)
+
 proc choose(s: Source) =
   source = s
-  touched = false
+  touched = s == FromLoop                           # leave the slider alone
   fromStatic = false
   mixE.value = "0"
   ($$"fire").pressed(s == FromFire)
   ($$"sea").pressed(s == FromSea)
   ($$"fileL").toggle("on", s == FromVideo)
-  ($$"clip").hidden = s != FromVideo
+  ($$"clip").hidden = s notin {FromVideo, FromLoop}
+  if s != FromLoop: ($$"saved").press("")
   if s != FromVideo: vid.pause()
   start()
 
@@ -780,9 +860,6 @@ proc label() =
   ($$"clumpV").textContent = cstring($(Lights div size) & " pixels" &
     (if size > 1: ", " & $size & " lights each" else: ""))
   ($$"shV").textContent = shadesE.value
-
-proc press(group: El, value: cstring) =
-  for b in group.all("button"): b.pressed(b.value == value)
 
 ($$"fire").on("click", proc(e: Ev) = (choose(FromFire); run(true)))
 ($$"sea").on("click", proc(e: Ev) = (choose(FromSea); run(true)))
@@ -883,6 +960,7 @@ for tied in [false, true]:
       ($$"wound").pressed(wound)
       ($$"flat").pressed(not wound)
       ($$"fit").hidden = not wound
+      if not wound and source == FromLoop: choose(FromFire)     # it only fits the tree
       layout()
       label()
       start()
@@ -922,6 +1000,29 @@ fromAbove = mapping.above
   lining = not lining
   ($$"line").pressed(lining)
   redraw())
+proc reopen(name: cstring) =
+  ## Watch a loop that's already on the tree.
+  tapeSay "Fetching " & $name & "."
+  fetchBytes(cstring("/" & $name)) do (file: Bytes):
+    let found = file.opened
+    if found.frames.len == 0 or found.width * found.height != Lights:
+      tapeSay $name & " wasn't made by this page, so it can't be opened here."
+      return
+    if not wound: ($$"wound").click()
+    reel = found
+    choose(FromLoop)
+    ($$"saved").press(name)
+    ($$"loop").value = cstring(($name)[0 .. ^5])
+    tapeSay ""
+    run(true)
+
+proc listLoops() =
+  loops do (names: seq[cstring]):
+    ($$"savedBox").hidden = names.len == 0
+    ($$"saved").empty()
+    for name in names:
+      ($$"saved").addButton(name, cstring(($name)[0 .. ^5]), proc(e: Ev) = reopen(e.target.value))
+
 proc settle(r: Route) =
   route = r
   ($$"bridge").hidden = r == Nowhere
@@ -934,6 +1035,7 @@ if served():                                        # who gave us this page?
       small = arch == "esp8266"
       ($$"safe").hidden = false
       ($$"keepLoop").hidden = false
+      listLoops()
       roomKB = clamp(freeKB - 100, 0, 400)          # and leave room for its settings
       ($$"about").textContent = about
       settle(if version >= 16: Pixels else: Text)
@@ -1010,7 +1112,8 @@ proc stopSending() =
   install(cstring(name & ".gif"), loopFile.raw, "Image", 1,
           "The file is on the controller, but this WLED has no Image effect to play it.",
           cstring("The tree is playing " & name & " by itself. You can close this page. To keep it after a power cut, save it as a preset in WLED.")) do (news: cstring):
-    ($$"putSay").textContent = news)
+    ($$"putSay").textContent = news
+    listLoops())
 for tight in [false, true]:
   capture tight:
     ($$(if tight: cstring"tight" else: "roomy")).on("click", proc(e: Ev) =
@@ -1105,7 +1208,7 @@ discard every(proc() = (if previewing and not hidden(): firmware()), 24)    # WL
   shelve(case source
     of FromFire: "fire"
     of FromSea: "sea"
-    of FromVideo: "clip")
+    of FromVideo, FromLoop: "clip")
   for i, d in shelf:                                # point the slider at the new one
     if d.file == copy: ($$"soloDream").value = cstring($((i * 256 + 128) div shelf.len))
   var names: seq[string]
