@@ -1,4 +1,4 @@
-## Something to watch: a video or a GIF that somebody picked.
+## Something to watch: a video, a GIF or a picture that somebody picked.
 ##
 ## Phones are fickle about videos. A request to play can be refused, forgotten,
 ## or undone a moment later, with nothing said. So this never assumes it worked:
@@ -25,7 +25,8 @@ const
 var
   v: El                           # the video element
   film: GifFile                   # a GIF, which browsers won't hand over
-  sheet = newCanvas()             # where its frames are drawn
+  still = false                   # a picture, which just sits there
+  sheet = newCanvas()             # where those are drawn
   ink: Canvas
   due = 0.0                       # when its next frame should show
   rounds = 0                      # times it has come to its end
@@ -49,15 +50,17 @@ proc note(what: string) =
 
 proc story*(): string = events.join(", ") & (if trouble() == "": "" else: ", " & $trouble())
 
-proc isGif(): bool = film.w > 0
-proc size*(): (int, int) = (if isGif(): (film.w, film.h) else: (v.videoWidth, v.videoHeight))
-proc picture*(): El = (if isGif(): sheet else: v)
-proc ready*(): bool = not opening and (isGif() or v.readyState >= 2)
-proc settled*(): bool = isGif() or not v.seeking
+proc isStill*(): bool = still
+proc drawn(): bool = still or film.w > 0
+  ## It's on our own sheet, and not in the player.
+proc size*(): (int, int) = (if drawn(): (sheet.width, sheet.height) else: (v.videoWidth, v.videoHeight))
+proc picture*(): El = (if drawn(): sheet else: v)
+proc ready*(): bool = not opening and (drawn() or v.readyState >= 2)
+proc settled*(): bool = drawn() or not v.seeking
   ## It is where `rewind` sent it.
 proc stuck*(): bool =
   ## It should be moving, and hasn't for a while.
-  wanted and not opening and not isGif() and clock() - moved > Patience
+  wanted and not opening and not drawn() and clock() - moved > Patience
 
 proc ask() =
   asked = clock()
@@ -71,7 +74,7 @@ proc again(why: string) =
   ask()
 
 proc tend() =
-  if opening or isGif() or address == "" or hidden(): return
+  if opening or drawn() or address == "" or hidden(): return
   if not wanted:
     if not v.paused: v.pause()
     return
@@ -101,7 +104,8 @@ proc want*(yes: bool) =
   tend()
 
 proc rewind*() =
-  if isGif():
+  if still: return
+  if drawn():
     film.rewind
     discard film.next
     due = clock() + film.delay.float * 10
@@ -109,11 +113,11 @@ proc rewind*() =
 
 proc time*(): float =
   ## Only good for seeing when it starts again.
-  if isGif(): -rounds.float else: v.time
+  if drawn(): -rounds.float else: v.time
 
 proc step*() =
   ## Before each look at `picture`. A video sees to itself, a GIF needs turning.
-  if not isGif(): return
+  if still or not drawn(): return
   let now = clock()
   if now - due > 1000: due = now                    # it was paused
   while due <= now:
@@ -131,6 +135,7 @@ proc open*(f: Picked; done: proc(ok: bool)) =
   if address != "": revoke(address)
   address = ""
   film = GifFile()
+  still = false
   opening = true
   since = clock()
   events = @[]
@@ -148,7 +153,13 @@ proc open*(f: Picked; done: proc(ok: bool)) =
       revoke(url)
       return
     address = url
-    if f.isGif:
+    if f.isStill:
+      shrunk(url, 480, sheet) do (ok: bool):
+        if pick != picks: return
+        opening = false
+        still = ok
+        done(ok)
+    elif f.isGif:
       fetchBytes(url) do (file: Bytes):
         if pick != picks: return
         opening = false
@@ -182,20 +193,20 @@ proc begin*(player: El; onSize, onBad: proc()) =
   for name in [cstring"loadeddata", "playing", "pause", "waiting", "stalled"]:
     closureScope:
       let name = name
-      v.on(name, proc(e: Ev) = (if address != "" and not isGif(): note $name))
+      v.on(name, proc(e: Ev) = (if address != "" and not drawn(): note $name))
   v.on("loadedmetadata", proc(e: Ev) =
-    if address == "" or isGif(): return
+    if address == "" or drawn(): return
     note $v.videoWidth & " x " & $v.videoHeight
     if shape == size(): return                    # only opened again
     shape = size()
     sized())
   v.on("error", proc(e: Ev) =
-    if address == "" or isGif(): return
+    if address == "" or drawn(): return
     note "error " & $v.error
     if reopened >= 3: bad()                        # it often works the second time
     else: again "error")
   onHide(proc() = note(if hidden(): "page hidden" else: "page back"))
-  onTap(proc() = (if wanted and not opening and not isGif() and v.paused and not stuck(): ask()))
+  onTap(proc() = (if wanted and not opening and not drawn() and v.paused and not stuck(): ask()))
   discard every(tend, 250)
 
 # --- reading a whole video, frame by frame ---

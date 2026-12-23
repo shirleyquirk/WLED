@@ -125,6 +125,11 @@ var
   sights: seq[Sight]              # what each light sees of the grid; empty = there isn't one
   stamps: seq[Stamp]
   prints: seq[tuple[at: int; ink: float]]
+  gridLeft, gridTop = 0.0       # what of the grid is in view, in dots,
+  gridSize = 1.0                # and how big a dot is there
+  fingers: seq[tuple[id: int; x, y: float]] # on that view
+  held0: tuple[x, y, apart, right, down, zoom: float] # when the last one came or went
+  dragged = false
   wantGrid = false              # look at the grid, not the tree
   srcSeen = true                # the small picture is on the screen
   ticks = 0
@@ -133,7 +138,7 @@ var
   trust = false                 # go by that, rather than by the sliders
   found: array[2, seq[Seen]]    # what it saw, from the front and from behind
   fir: Lay                     # the lights, whichever way we know where they are
-  mapping = Mapping(above: true, zoom: 1)
+  mapping = Mapping(above: true, zoom: 1, stretch: 1)
   spin = 0.0                    # turns a minute
   fromAbove = true              # which way the preview is seen
   dots: seq[Dot]
@@ -173,9 +178,29 @@ proc gridded(): bool =
   ## A loop has a colour for each light, and no picture to put on a grid.
   wound and soft and source != FromLoop
 
+proc frameGrid() =
+  ## Fit the picture and all the lights in the view. By how far the lights reach
+  ## and not where they are, or it would shake as they turn.
+  let
+    (w, h) = (picture.w.float, picture.h.float)
+    (x, y) = ((0.5 - mapping.right) * w, (0.5 - mapping.down) * h)
+  var dx, dy = 0.0
+  for i in 0 ..< sights.len:
+    if sights[i].dot[0] == Off: continue
+    dx = max(dx, abs(sights[i].at[0] * w - x))
+    dy = max(dy, abs(sights[i].at[1] * h - y))
+  if spin != 0 and mapping.above: (dx, dy) = (max(dx, dy), max(dx, dy))
+  let
+    (left, right) = (min(0.0, x - dx), max(w, x + dx))
+    (top, bottom) = (min(0.0, y - dy), max(h, y + dy))
+  gridSize = min(GridW.float / (right - left), GridH.float / (bottom - top))
+  gridLeft = (left + right - GridW.float / gridSize) / 2
+  gridTop = (top + bottom - GridH.float / gridSize) / 2
+
 proc aim() =
   ## Point every light at the grid.
   sights = if gridded(): fir.sights(mapping, picture.w, picture.h, ($$"blur").value.num / 100) else: @[]
+  if sights.len > 0 and fingers.len == 0: frameGrid()
 
 proc playing(): bool =
   ## Showing a clip as it is: no box, no palette.
@@ -396,37 +421,53 @@ proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
 proc showingGrid(): bool =
   wantGrid and sights.len > 0 and mode in {Live, Recording, Keeping}
 
-proc gridBox(): (float, float, float) =
-  ## Where the grid sits in its view: its corner, and the size of a dot.
-  let size = min(GridW / picture.w, GridH / picture.h)
-  ((GridW.float - size * picture.w.float) / 2, (GridH.float - size * picture.h.float) / 2, size)
-
 proc plotGrid(c: Canvas; img: Image; lit: seq[Colour]) =
-  ## The soft dots as they are before the tree looks at them, and a speck where
-  ## each light is looking.
+  ## The soft dots as they are before the tree looks at them, as often as they
+  ## repeat, and a speck where each light is looking.
+  type Step = object
+    a, b: int                                       # the dots either side
+    part, here: float
+    rim: bool                                       # the edge of the picture itself
   let
-    (left, top, size) = gridBox()
     (w, h) = (picture.w, picture.h)
     fade = ($$"blur").value.num / 100
-  img.blacken
-  var across: seq[(int, int, float)]
-  let (wide, high) = (int(size * w.float), int(size * h.float))
-  for x in 0 ..< wide: across.add between((x.float + 0.5) / wide.float, w, fade)
-  for y in 0 ..< high:
-    let (y0, y1, fy) = between((y.float + 0.5) / high.float, h, fade)
-    for x in 0 ..< wide:
+  proc steps(count, most: int; first: float): seq[Step] =
+    for i in 0 ..< count:
       let
-        (x0, x1, fx) = across[x]
-        at = 4 * ((int(top) + y) * GridW + int(left) + x)
+        dot = first + (i.float + 0.5) / gridSize
+        at = dot / most.float
+        (a, b, part) = between(at, most, fade, mapping.edge)
+      result.add Step(a: a, b: b, part: part, here: within(at, most, mapping.edge),
+                      rim: min(abs(dot), abs(dot - most.float)) * gridSize < 0.5)
+  let (across, down) = (steps(GridW, w, gridLeft), steps(GridH, h, gridTop))
+  img.blacken
+  for y in 0 ..< GridH:
+    template row: Step = down[y]
+    if row.here == 0: continue
+    for x in 0 ..< GridW:
+      template col: Step = across[x]
+      if col.here == 0: continue
+      let
+        at = 4 * (y * GridW + x)
+        here = row.here * col.here
       for j in 0 .. 2:
-        img.data[at + j] = (lit[y0 * w + x0][j] * (1 - fx) + lit[y0 * w + x1][j] * fx) * (1 - fy) +
-                           (lit[y1 * w + x0][j] * (1 - fx) + lit[y1 * w + x1][j] * fx) * fy
+        img.data[at + j] = here * ((lit[row.a * w + col.a][j] * (1 - col.part) + lit[row.a * w + col.b][j] * col.part) * (1 - row.part) +
+                                   (lit[row.b * w + col.a][j] * (1 - col.part) + lit[row.b * w + col.b][j] * col.part) * row.part)
+  proc mark(x, y: int; much: float) =
+    if x < 0 or y < 0 or x >= GridW or y >= GridH: return
+    for j in 0 .. 2:
+      let at = 4 * (y * GridW + x) + j
+      img.data[at] = 255 * much + (1 - much) * img.data[at].float
+  for x in 0 ..< GridW:                             # outline the picture itself
+    if across[x].rim:
+      for y in max(0, int(-gridTop * gridSize)) ..< min(GridH, int((h.float - gridTop) * gridSize)): mark(x, y, 0.3)
+  for y in 0 ..< GridH:
+    if down[y].rim:
+      for x in max(0, int(-gridLeft * gridSize)) ..< min(GridW, int((w.float - gridLeft) * gridSize)): mark(x, y, 0.3)
   for i in 0 ..< sights.len:
     template sight: Sight = sights[i]
-    if sight.dot[0] == Off: continue
-    let at = 4 * ((int(top) + min(high - 1, int(sight.at[1] * high.float))) * GridW +
-                  int(left) + min(wide - 1, int(sight.at[0] * wide.float)))
-    for j in 0 .. 2: img.data[at + j] = 90 + 0.65 * img.data[at + j].float
+    if sight.dot[0] != Off:
+      mark(int((sight.at[0] * w.float - gridLeft) * gridSize), int((sight.at[1] * h.float - gridTop) * gridSize), 0.35)
   c.put(img)
 
 proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardable.} =
@@ -597,6 +638,9 @@ proc tell() =
     if source == FromVideo and footage.stuck(): "Your phone isn't playing the video. Press play on it above. (" & footage.story() & ")"
     elif source == FromVideo and not primed: "Opening the video."
     elif warming: "Watching. " & n & " frames so far."
+    elif source == FromVideo and footage.isStill():
+      if dreaming() == 0: "Showing your picture."
+      else: "Your picture doesn't move, so a dream of it hardly does either. Spin moves the lights over it."
     elif dreaming() == 100: "Cable out. It is running on " & n & " remembered frames."
     elif dreaming() == 0: "Showing the video as it comes in. " & n & " frames watched."
     else: "Part video, part dice. " & n & " frames watched.")
@@ -880,12 +924,13 @@ proc measure() =
     dots.add dot
   carve()
   mapping.zoom = ($$"zoom").value.num / 100
+  mapping.stretch = ($$"stretch").value.num / 100
   mapping.right = ($$"right").value.num / 100
   mapping.down = ($$"down").value.num / 100
   mapping.open = ($$"open").value.num / 100
   spin = ($$"spin").value.num / 2
   if spin == 0: mapping.spun = 0
-  for id in [cstring"zoom", "right", "down", "open"]:
+  for id in [cstring"zoom", "stretch", "right", "down", "open"]:
     ($$cstring($id & "V")).textContent = cstring($($$id).value & "%")
   ($$"spinV").textContent = cstring($spin & " a minute")
   ($$"open").enable(mapping.above)
@@ -1007,7 +1052,9 @@ proc openClip(f: Picked; done: proc(ok: bool)) =
   primed = false
   footage.open(f) do (ok: bool):
     if ok:
-      if wound: layout()
+      if wound:
+        source = FromVideo                          # to its shape, not the last one's
+        layout()
       choose(FromVideo)
       run(true)
     done(ok)
@@ -1020,7 +1067,7 @@ for id in [cstring"file", "many", "filmFront", "filmBack"]:
   let f = e.target.files.first
   if f.isNil: return
   openClip(f) do (ok: bool):
-    if not ok: notice "That GIF can't be read.")
+    if not ok: notice "This browser can't read that picture.")
 footage.begin($$"vid",
   onSize = proc() = (if source == FromVideo and wound: (layout(); start())),
   onBad = proc() =
@@ -1039,26 +1086,74 @@ mixE.on("input", proc(e: Ev) =
   touched = true
   if mode == Replaying: go Live
   cable())
-panelE.on("pointerdown", proc(e: Ev) =              # throw in some light
-  let
-    r = outE.rect
-    x = (e.clientX - r.left) / r.width * outE.width.float
-    y = (e.clientY - r.top) / r.height * outE.height.float
-    near = outE.width / 16
+proc onView(e: Ev): (float, float) =
+  ## Where on the big picture's canvas.
+  let r = outE.rect
+  ((e.clientX - r.left) / r.width * outE.width.float, (e.clientY - r.top) / r.height * outE.height.float)
+
+proc throwLight(x, y: float) =
+  let near = outE.width / 16
   for i in 0 ..< shape.len:
     if not wound and hypot(shape.x[i].float - x, shape.y[i].float - y) <= near:
       view[i] = uint8(box.levels - 1)
   if showingGrid():
-    let (left, top, size) = gridBox()
     for i in 0 ..< shape.len:
-      if hypot(left + (shape.x[i].float + 0.5) * size - x, top + (shape.y[i].float + 0.5) * size - y) <= near:
+      if hypot((shape.x[i].float + 0.5 - gridLeft) * gridSize - x, (shape.y[i].float + 0.5 - gridTop) * gridSize - y) <= near:
         view[i] = uint8(box.levels - 1)
   elif wound:
     for i, dot in dots:
       if dot.on and dot.front and hypot(dot.x - x, dot.y - y) <= near:
         let cell = if sights.len > 0: sights[i].nearest else: fir.cellOf[i]
         if cell != Off: view[cell] = uint8(box.levels - 1)
-  redraw())
+  redraw()
+
+proc grip(): (float, float, float) =
+  ## The middle of the fingers, and how far apart they are.
+  let (a, b) = (fingers[0], fingers[^1])
+  ((a.x + b.x) / 2, (a.y + b.y) / 2, hypot(a.x - b.x, a.y - b.y))
+
+proc takeHold() =
+  ## A finger came or went: measure from here.
+  if fingers.len == 0: return
+  let (x, y, apart) = grip()
+  held0 = (x, y, apart, ($$"right").value.num.float, ($$"down").value.num.float, ($$"zoom").value.num.float)
+
+panelE.on("pointerdown", proc(e: Ev) =              # move the lights, or throw in some light
+  let (x, y) = onView(e)
+  if not showingGrid():
+    throwLight(x, y)
+    return
+  if fingers.len == 2: return
+  if fingers.len == 0: dragged = false
+  fingers.add (e.pointerId, x, y)
+  takeHold())
+panelE.on("pointermove", proc(e: Ev) =
+  for f in fingers.mitems:
+    if f.id == e.pointerId: (f.x, f.y) = onView(e)
+  if fingers.len == 0 or not showingGrid(): return
+  let (x, y, apart) = grip()
+  if not dragged and fingers.len == 1 and hypot(x - held0.x, y - held0.y) < 4: return
+  dragged = true
+  ($$"right").value = cstring($int(round(held0.right - 100 * (x - held0.x) / gridSize / picture.w.float)))
+  ($$"down").value = cstring($int(round(held0.down - 100 * (y - held0.y) / gridSize / picture.h.float)))
+  if fingers.len == 2 and apart > 1:                # further apart, more of the picture on the tree
+    ($$"zoom").value = cstring($int(round(held0.zoom * held0.apart / apart)))
+  nudge())
+proc letGo(e: Ev; tap: bool) =
+  let count = fingers.len
+  fingers.keepItIf(it.id != e.pointerId)
+  if fingers.len == count: return
+  takeHold()
+  if fingers.len > 0: return
+  if dragged:
+    for id in [cstring"right", "down", "zoom"]: keep(id, ($$id).value)
+    refit()
+  elif tap and showingGrid():
+    let (x, y) = onView(e)
+    throwLight(x, y)
+panelE.on("pointerup", proc(e: Ev) = letGo(e, true))
+panelE.on("pointercancel", proc(e: Ev) = letGo(e, false))
+panelE.on("pointerleave", proc(e: Ev) = letGo(e, false))
 resE.on("input", proc(e: Ev) = label())
 let saved = kept("clump")
 if saved != "": ($$"clump").value = saved
@@ -1152,7 +1247,7 @@ for tied in [false, true]:
       label()
       start()
       redraw())
-const Tweaks = [cstring"turns", "taper", "twist", "zoom", "right", "down", "open", "spin"]
+const Tweaks = [cstring"turns", "taper", "twist", "zoom", "stretch", "right", "down", "open", "spin"]
 for id in Tweaks:
   let saved = kept(id)
   if saved != "": ($$id).value = saved
@@ -1181,6 +1276,15 @@ for above in [false, true]:
       measure()
       redraw())
 fromAbove = mapping.above
+proc pastEdge(id: string) =
+  mapping.edge = parseEnum[Rim](id, Mirrored)
+  for b in ($$"edge").all("button"): b.pressed($b.value == $mapping.edge)
+pastEdge $kept("edge")
+for b in ($$"edge").all("button"):
+  b.on("click", proc(e: Ev) =
+    pastEdge $e.target.value
+    keep("edge", e.target.value)
+    refit())
 ($$"line").on("click", proc(e: Ev) =
   lining = if lining == 1: 0 else: 1
   ($$"line").pressed(lining == 1)

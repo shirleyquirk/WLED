@@ -25,6 +25,7 @@ type
   Ev* {.importc.} = ref object
     target*: El
     clientX*, clientY*: float
+    pointerId*: int
   Timer* {.importc.} = ref object
 
 proc `$$`*(id: cstring): El {.importjs: "document.getElementById(#)".}
@@ -52,6 +53,20 @@ proc first*(f: Files): Picked {.importjs: "(#[0] || null)".}
 proc url*(f: Picked): cstring {.importjs: "URL.createObjectURL(#)".}
 proc kind*(f: Picked): cstring {.importjs: "(#.type || 'unknown')".}
 proc bytes*(f: Picked): int {.importjs: "#.size".}
+proc isStill*(f: Picked): bool {.importjs: "/^image\\/(?!gif)/.test(#.type)".}
+proc shrunk*(url: cstring, most: int, onto: El, done: proc(ok: bool)) {.importjs: """
+  ((url, most, onto, done) => {
+    // Draws a picture onto a canvas, no longer than `most` either way.
+    const i = new Image();
+    i.onerror = () => done(false);
+    i.onload = () => {
+      const k = Math.min(1, most / Math.max(i.naturalWidth, i.naturalHeight));
+      onto.width = Math.max(1, Math.round(i.naturalWidth * k)); onto.height = Math.max(1, Math.round(i.naturalHeight * k));
+      const c = onto.getContext('2d', {willReadFrequently: true});
+      c.fillStyle = 'black'; c.fillRect(0, 0, onto.width, onto.height);
+      c.drawImage(i, 0, 0, onto.width, onto.height);
+      done(i.naturalWidth > 0)};
+    i.src = url})(#, #, #, #)""".}
 proc isGif*(f: Picked): bool {.importjs: "(#.type === 'image/gif')".}
 proc name*(f: Picked): cstring {.importjs: "(#.name)".}
 proc all*(f: Files): seq[Picked] {.importjs: "Array.from(#)".}

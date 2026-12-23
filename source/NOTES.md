@@ -98,7 +98,12 @@ light and no picture, so it still uses runs.
 
 "The grid behind it", under the picture, shows the dots before the tree looks at
 them, with a speck where each light is looking. It's the quickest way to see how
-much of a clip the tree misses.
+much of a clip the tree misses. It draws the picture as often as it repeats, so the
+lights can be dragged and pinched over it. Tiled pictures still dream as one panel:
+the dice don't know that the left edge meets the right.
+
+A still picture has nothing in it to learn movement from, so its dream just sits
+there. Spin moves the lights over it instead.
 
 On the controller, a grid saves the 8 bytes a cell of neighbours, and needs 4 bytes
 a light (where it looks, in 1/256ths of a dot) and four multiplies a colour. The file

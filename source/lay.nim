@@ -19,10 +19,17 @@ type
     shape*: Shape
     broad*: float                 # the widest radius, for a tree 1 high
     turns*: float                 # how many times string goes round, in all
+  Rim* = enum
+    ## What the lights see past the edge of the picture.
+    Mirrored = "mirror"           # its reflection, so there's no seam
+    Tiled = "tile"                # the picture again
+    Nothing = "nothing"           # the dark
   Mapping* = object
     ## How a picture is laid on the tree.
     above*: bool                  # laid over it like a disc, or wrapped round it
     zoom*: float                  # 2 = the picture twice as big
+    stretch*: float               # 2 = and twice as wide for its height
+    edge*: Rim
     right*, down*: float          # shift, in pictures
     open*: float                  # from above: 0 = as seen, 1 = the middle spread out
     spun*: float                  # turns the picture has been rotated
@@ -137,11 +144,14 @@ func fold(v: float): float =
   let t = abs(v) - 2 * floor(abs(v) / 2)
   if t > 1: 2 - t else: t
 
-func sample(pic: Picture; u, v: float): float =
+func sample(pic: Picture; u, v: float; edge: Rim): float =
   ## Brightness at 0..1 across and down, blended from the nearest four.
+  func along(at: float; most: int): float =
+    (if edge == Tiled: at - floor(at) else: fold(at)) * (most - 1).float
+  if edge == Nothing and (min(u, v) < 0 or max(u, v) > 1): return 0
   let
-    x = fold(u) * (pic.w - 1).float
-    y = fold(v) * (pic.h - 1).float
+    x = along(u, pic.w)
+    y = along(v, pic.h)
     (x0, y0) = (int(x), int(y))
     (x1, y1) = (min(pic.w - 1, x0 + 1), min(pic.h - 1, y0 + 1))
     (fx, fy) = (x - x0.float, y - y0.float)
@@ -151,24 +161,26 @@ func sample(pic: Picture; u, v: float): float =
 func place(lay: Lay; spot: Spot; m: Mapping; w, h: float): (float, float) =
   ## Where in a picture of this size a light looks, 0..1 across and down. From
   ## above, the tip is the middle of the picture and the front of the tree is its
-  ## bottom edge. Wrapped, the picture appears once on the front and mirrored on
-  ## the back, so there is no seam.
+  ## bottom edge. Wrapped, the picture covers the front, and the back is past its
+  ## edge. A mirrored one is the same on both sides, so there is no seam.
   let angle = 2 * PI * (spot.turn + m.spun)
   if m.above:
     let
       far = pow(max(spot.radius, 1e-3), 1 - m.open) * pow(max(spot.down, 1e-4), 0.4 * m.open) / 2 / m.zoom
       side = min(w, h)                               # keep circles round
-      x = far * sin(angle) * side / w
+      x = far * sin(angle) * side / w / m.stretch
       y = far * cos(angle) * side / h
     (0.5 + x - m.right, 0.5 + y - m.down)
-  else: (0.5 + arcsin(sin(angle)) / PI / m.zoom - m.right, 0.5 + (spot.down - 0.5) / m.zoom - m.down)
+  else:
+    let round = if m.edge == Mirrored: arcsin(sin(angle)) else: arctan2(sin(angle), cos(angle))
+    (0.5 + round / PI / m.zoom / m.stretch - m.right, 0.5 + (spot.down - 0.5) / m.zoom - m.down)
 
 func cover*(lay: Lay; pic: Picture; m: Mapping; dst: var Light) =
   ## Each cell's brightness, from a picture.
   for i, spot in lay.cells:
     if m.above:
       let (x, y) = lay.place(spot, m, pic.w.float, pic.h.float)
-      dst[i] = pic.sample(x, y)
+      dst[i] = pic.sample(x, y, m.edge)
     else:
       # Turns are far apart, so each light stands for the height around it.
       var sum = 0.0
@@ -176,23 +188,29 @@ func cover*(lay: Lay; pic: Picture; m: Mapping; dst: var Light) =
         var part = spot
         part.down = clamp(spot.down + step.float / 5 / max(1.0, lay.turns), 0.0, 1.0)
         let (x, y) = lay.place(part, m, pic.w.float, pic.h.float)
-        sum += pic.sample(x, y)
+        sum += pic.sample(x, y, m.edge)
       dst[i] = sum / 5
 
 type Sight* = object
   ## What one light sees of a grid of soft dots: the four around it.
-  at*: (float, float)            # where it looks, 0..1 across and down
+  at*: (float, float)             # where it looks, 0..1 across and down, or past the edge
   dot*: array[4, int]             # or Off, all four, for a dark light
-  share*: array[4, float]         # adding up to 1
+  share*: array[4, float]         # adding up to 1, or less where the picture ends
 
-func between*(at: float; most: int; soft: float): (int, int, float) =
+func between*(at: float; most: int; soft: float; edge: Rim): (int, int, float) =
   ## The two dots either side of a place 0..1 along a row of them, and how far
   ## it is from one to the other. `soft` is how much of the way is spent fading:
   ## 1 = all of it.
   let
-    x = clamp(fold(at) * most.float - 0.5, 0.0, most.float - 1)
-    first = int(x)
-  (first, min(most - 1, first + 1), clamp((x - first.float - 0.5) / max(soft, 0.02) + 0.5, 0.0, 1.0))
+    x = if edge == Tiled: (at - floor(at)) * most.float - 0.5
+        else: clamp(fold(at) * most.float - 0.5, 0.0, most.float - 1)
+    first = int(floor(x))
+    second = if edge == Tiled: (first + 1) mod most else: min(most - 1, first + 1)
+  ((first + most) mod most, second, clamp((x - first.float - 0.5) / max(soft, 0.02) + 0.5, 0.0, 1.0))
+
+func within*(at: float; most: int; edge: Rim): float =
+  ## 0 where there's no picture, fading in over one dot.
+  if edge == Nothing: clamp(min(at, 1 - at) * most.float + 0.5, 0.0, 1.0) else: 1.0
 
 func sights*(lay: Lay; m: Mapping; w, h: int; soft: float): seq[Sight] =
   ## For dreaming on a square grid and then laying that on the tree.
@@ -202,13 +220,15 @@ func sights*(lay: Lay; m: Mapping; w, h: int; soft: float): seq[Sight] =
       continue
     let
       (u, v) = lay.place(spot, m, w.float, h.float)
-      (x0, x1, fx) = between(u, w, soft)
-      (y0, y1, fy) = between(v, h, soft)
-    result.add Sight(at: (fold(u), fold(v)), dot: [y0 * w + x0, y0 * w + x1, y1 * w + x0, y1 * w + x1],
-                     share: [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy])
+      (x0, x1, fx) = between(u, w, soft, m.edge)
+      (y0, y1, fy) = between(v, h, soft, m.edge)
+      here = within(u, w, m.edge) * within(v, h, m.edge)
+    result.add Sight(at: (u, v), dot: [y0 * w + x0, y0 * w + x1, y1 * w + x0, y1 * w + x1],
+                     share: [here * (1 - fx) * (1 - fy), here * fx * (1 - fy), here * (1 - fx) * fy, here * fx * fy])
 
 func nearest*(l: Sight): int =
   ## For a player that can't blend.
+  if l.share[0] + l.share[1] + l.share[2] + l.share[3] < 0.5: return Off
   var best = 0
   for k in 1 .. 3:
     if l.share[k] > l.share[best]: best = k
