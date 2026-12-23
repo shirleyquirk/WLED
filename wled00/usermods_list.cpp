@@ -243,6 +243,7 @@
 #endif
 
 #ifdef USERMOD_DREAMBOX
+  #include <dream.h>   // here, so that PlatformIO finds lib/dreambox
   #include "../usermods/dreambox/usermod_dreambox.h"
 #endif
 
