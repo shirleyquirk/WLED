@@ -66,12 +66,13 @@ and JavaScript builds dream identical frames.
 | `wled.nim`, `serve.nim` | Finding WLED controllers, and the bridge from the page to them |
 | `seed.nim` | Squeezes a dream from 9 MB to a file of a few tens of KB |
 | `gif.nim`, `lzw.nim` | Packs a recording into a GIF, and reads it back in very little memory |
+| `tape.nim` | Record anything, get back a GIF that WLED 16 repeats by itself, on stock firmware |
 | `giffile.nim` | Reads anybody's GIF, for something to watch |
 | `player.nim` | Dreams from that file |
 | `stage.nim` | The whole show with nobody watching: clip, dream, dither, colours. The page's preview and the controller both run this. |
 | `controller.nim`, `cpp.nims` | The stage as C++, for the WLED add-on |
 | `frames.nim` | Writes frames to check that C++ against |
-| `same.nim` | Prints 40 checksums. A port that prints the same 40 is right. |
+| `same.nim` | Prints 41 checksums. A port that prints the same 41 is right. |
 
 ## Known gaps
 

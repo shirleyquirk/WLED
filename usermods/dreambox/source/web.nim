@@ -1,7 +1,7 @@
 ## The browser front end: buttons, video in, pixels out. The box itself is in dreambox.nim.
 import std/[algorithm, math, strutils, sugar]
 import dreambox, dither, scenes, palette, lay, tree, packets, player, seed, gif, giffile, stage,
-       blink, survey
+       blink, survey, tape
 
 # --- the few bits of the browser it needs ---
 
@@ -59,6 +59,19 @@ proc revoke(u: cstring) {.importjs: "URL.revokeObjectURL(#)".}
 proc play(v: El) {.importjs: "((v) => v.play().then(() => {v.why = ''}, e => {v.why = e.name}))(#)".}
 proc why(v: El): cstring {.importjs: "(#.why || '')".}
 proc paused(v: El): bool {.importjs: "#.paused".}
+proc inMemory(f: File, done: proc(url: cstring)) {.importjs: """
+  ((f, done) => {
+    // Phones tidy away what you picked, sometimes before it's been read. Keep a copy.
+    const own = () => done(URL.createObjectURL(f));
+    if (f.size > 150e6) return own();
+    f.arrayBuffer().then(b => done(URL.createObjectURL(new Blob([b], {type: f.type}))), own);
+  })(#, #)""".}
+proc state(v: El): cstring {.importjs: """
+  (v => ['ready ' + v.readyState, 'network ' + v.networkState, v.paused ? 'paused' : 'playing',
+    v.videoWidth + ' x ' + v.videoHeight, v.why, v.error && 'error ' + v.error.code, window.trouble]
+    .filter(x => x).join(', '))(#)""".}
+proc load(v: El) {.importjs: "#.load()".}
+proc controls(v: El, yes: bool) {.importjs: "#.controls = #".}
 proc onTap(f: proc()) {.importjs: """
   (f => ['click', 'touchend'].forEach(e => document.addEventListener(e, f, true)))(#)""".}
 proc pause(v: El) {.importjs: "#.pause()".}
@@ -118,10 +131,11 @@ proc scan(f: File, progress: proc(done: float),
           done: proc(times: seq[float], small: seq[Bytes], w, h: int, film: Film)) {.importjs: """
   (async (file, progress, done) => {
     // Plays a video through at double speed, keeping tiny copies of its frames.
-    const v = document.createElement('video'), url = URL.createObjectURL(file);
+    const v = document.createElement('video'), 
+      url = URL.createObjectURL(file.size > 150e6 ? file : new Blob([await file.arrayBuffer()], {type: file.type}));
     v.muted = true; v.playsInline = true; v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.preload = 'auto'; v.src = url;
-    v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none';
-    document.body.append(v);
+    v.className = 'reading'; v.controls = true;      // where it can be seen, and started by hand
+    document.getElementById('panel').append(v);
     const film = {v, close() {v.pause(); v.remove(); URL.revokeObjectURL(url)}};
     const times = [], small = [];
     const until = (name, ms) => new Promise((yes, no) => {
@@ -291,12 +305,15 @@ var
   soloName = ""
   steppedAt = 0.0
   taping, replaying = false     # recording a loop, or playing it back
-  tape: seq[Bytes]              # three bytes a light, in string order
-  tapeAt: seq[float]            # when each frame was, in ms
+  spool: Tape                    # three bytes a light, in string order
+  tapeClock = 0.0               # its time, in ms: often faster than ours
+  keeping = false               # what's being recorded goes straight to the tree
   film: GifFile                 # a GIF being watched, as browsers won't
   filmE = newCanvas()
   filmC: Canvas
   filmDue = 0.0                 # when its next frame should show
+  clipSince = 0.0               # when it was opened
+  opening = false               # it hasn't reached the player yet
   filmRounds = 0                # times it has come to its end
   job = Idle                    # preparing videos for the tree by itself
   jobs: seq[File]
@@ -401,6 +418,7 @@ proc clipTime(): float =
   if isFilm(): -filmRounds.float else: vid.time
 
 proc fromVideo(): bool =
+  if opening: return false
   if isFilm(): runFilm()
   elif vid.readyState < 2: return false
   let
@@ -699,8 +717,12 @@ proc toHost(lit: seq[Colour]) =
   for packet in ddp(lit.bytes, small): queue.add packet.raw.message
   sendNext()
 
+proc realTime(): bool =
+  ## Watching something that takes as long as it takes. All else can hurry.
+  source == FromVideo and dreaming() < 100
+
 proc broadcast(lit: seq[Colour]) =
-  if not sending or hidden(): return
+  if not sending or hidden() or (taping and not realTime()): return
   case route
   of Nowhere: discard
   of Bridge: toBridge(lit)
@@ -711,13 +733,15 @@ proc tell() =
   let n = $box.seen.pretty
   say.textContent = cstring(
     if source == FromVideo and not primed:
-      if vid.why == "NotAllowedError":
-        "Your phone won't start the video by itself (it does that in Low Power Mode). Tap the picture to start it."
-      else: "Waiting for the video." & (if vid.why != "" and vid.why != "AbortError": " (" & $vid.why & ")" else: "")
+      if clock() - clipSince < 3000: "Opening the video."
+      else: "Your phone hasn't started the video. Press play on it above. (" & $vid.state & ")"
     elif warming: "Watching. " & n & " frames so far."
     elif dreaming() == 100: "Cable out. It is running on " & n & " remembered frames."
     elif dreaming() == 0: "Showing the video as it comes in. " & n & " frames watched."
     else: "Part video, part dice. " & n & " frames watched.")
+  let stuck = source == FromVideo and not primed and not isFilm() and clock() - clipSince > 3000
+  panelE.toggle("ask", stuck)                       # bring the real player to the front
+  vid.controls(stuck)
   srcE.style.opacity = if dreaming() == 100 and not warming: "0.3" else: "1"
 
 proc glide() =
@@ -791,30 +815,36 @@ proc replay(yes: bool) =
   replaying = yes
   ($$"again").pressed(yes)
 
+proc keepSay(text: string) = ($$"keepSay").textContent = cstring(text)
+proc playAlone(name: string; file: Bytes; done: proc(trouble: string))
+
 proc cut() =
-  ## Stop recording, and make the file. If it's too big, drop frames.
+  ## Stop recording, and make the file.
+  let once = realTime()                                 # a clip has its own ending
   taping = false
   ($$"tape").textContent = "Record"
-  if tape.len < 2: return
-  var delays: seq[int]
-  for i in 0 ..< tape.len:                          # rounding must not add up
-    let ends = if i + 1 < tape.len: tapeAt[i + 1] else: tapeAt[i] + 40
-    delays.add max(2, int(ends / 10 + 0.5) - int(tapeAt[i] / 10 + 0.5))
   let (w, h) = if wound: sides(Lights) else: (picture.w, picture.h)
-  for step in 1 .. 4:
-    let (frames, holds) = tape.thin(delays, step)
-    loop = initLoop(frames, holds, w, h)
-    loopFile = loop.gif
-    if loopFile.len <= roomKB * 1000: break
-  let seconds = (tapeAt[^1] - tapeAt[0]) / 1000
-  tape = @[]
-  tapeAt = @[]
+  let kept = spool.keep(w, h, room = roomKB * 1000, seam = if once: 0 else: 25, shorten = keeping)
+  spool = Tape()
+  if kept.file.len == 0: return
+  loop = kept.loop
+  loopFile = kept.file
   ($$"taped").hidden = false
-  tapeSay formatFloat(seconds, ffDecimal, 1) & " seconds, " & $loop.frames.len & " frames, " &
-    $((loopFile.len + 999) div 1000) & " KB" &
-    (if loopFile.len > roomKB * 1000: ". That's too big for the controller: record less." else: ".")
+  let about = formatFloat(kept.seconds, ffDecimal, 1) & " seconds, " & $loop.frames.len & " frames, " &
+    $((loopFile.len + 999) div 1000) & " KB"
+  let big = loopFile.len > roomKB * 1000
+  tapeSay about & (if big: ". That's too big for the controller: record less." else: ".")
   replay true
   steppedAt = clock()
+  if keeping:
+    keeping = false
+    ($$"keepOn").enable(true)
+    if big: keepSay "It's too big for the space left. Delete something at /edit."
+    else:
+      keepSay "Sending it."
+      playAlone("kept", loopFile) do (trouble: string):
+        keepSay(if trouble != "": trouble else: "The tree is going by itself now, round and round: " & about &
+          ". You can close this page. Its sliders do nothing until you press this again, or Broadcast.")
 
 proc stopTape() =
   ## The page is starting over.
@@ -822,20 +852,26 @@ proc stopTape() =
     taping = false
     ($$"tape").textContent = "Record"
     tapeSay ""
+    if keeping:
+      keeping = false
+      ($$"keepOn").enable(true)
+      keepSay "Stopped."
   if replaying: replay false
 
 proc record() =
   ## Called after every frame that's drawn.
-  if not taping: return
-  let longest = if job == Taping: 60.0 else: ($$"longest").value.num.float
-  let looped = source == FromVideo and clipTime() < clipAt
+  if not taping or warming: return
+  let
+    longest = if job == Taping or (keeping and realTime()): 60.0 elif keeping: 40.0 else: ($$"longest").value.num.float
+    looped = source == FromVideo and clipTime() < clipAt
   clipAt = clipTime()
-  if not looped:
-    tape.add held.bytes(linear = false)
-    tapeAt.add clock()
-  let gone = clock() - tapeAt[0]
-  if looped or gone > longest * 1000: cut()
-  else: tapeSay "Recording: " & $int(gone / 1000) & " seconds."
+  if realTime(): tapeClock = clock()
+  else: tapeClock += 40
+  if not looped: spool.add(held.bytes(linear = false), tapeClock)
+  if looped or spool.seconds > longest: cut()
+  else:
+    let said = "Recording: " & $int(spool.seconds) & " seconds."
+    if keeping: keepSay said else: tapeSay said
 
 proc playLoop() =
   ## The recording, from the file's own palette, as WLED would show it.
@@ -1058,9 +1094,13 @@ proc openClip(f: File; done: proc(ok: bool)) =
   ## Watch a video or a GIF. `done` once we know if it can be.
   film = GifFile()
   if not clip.isNil: revoke(clip)
-  clip = f.url
+  clipSince = clock()
+  opening = true
+  primed = false
   if f.isGif:
+    clip = f.url
     fetchBytes(clip) do (file: Bytes):
+      opening = false
       let ok = openFilm(file)
       if ok:
         if wound: layout()
@@ -1068,17 +1108,26 @@ proc openClip(f: File; done: proc(ok: bool)) =
         run(true)
       done(ok)
   else:
-    vid.src = clip
-    choose(FromVideo)
-    run(true)
-    done(true)
+    f.inMemory do (url: cstring):
+      opening = false
+      clipSince = clock()
+      clip = url
+      vid.src = clip
+      choose(FromVideo)
+      run(true)
+      done(true)
 
+for id in [cstring"file", "many", "filmFront", "filmBack"]:
+  ($$id).on("click", proc(e: Ev) =
+    e.target.value = ""                             # so the same one can be picked again
+    # A phone that won't let a page start a video by itself will, once it has
+    # been touched while a finger is down.
+    if source != FromVideo: vid.load())
 ($$"file").on("change", proc(e: Ev) =
   let f = e.target.files.first
   if f.isNil: return
   openClip(f) do (ok: bool):
-    if not ok: say.textContent = "That GIF can't be read."
-  e.target.value = "")
+    if not ok: say.textContent = "That GIF can't be read.")
 vid.on("loadedmetadata", proc(e: Ev) = (if source == FromVideo and wound and not isFilm(): (layout(); start())))
 ($$"faithful").on("click", proc(e: Ev) =
   faithful = not faithful
@@ -1088,7 +1137,8 @@ vid.on("loadedmetadata", proc(e: Ev) = (if source == FromVideo and wound and not
   ($$"negative").pressed(negative)
   start())
 onTap(proc() =                                      # a phone may insist on being asked by hand
-  if source == FromVideo and running and dreaming() < 100 and not isFilm() and vid.paused: vid.play())
+  if source == FromVideo and running and dreaming() < 100 and not isFilm() and vid.paused and
+      (primed or clock() - clipSince < 3000): vid.play())      # after that it has a play button
 vid.on("error", proc(e: Ev) =
   if source == FromVideo and not isFilm():
     choose(FromFire)
@@ -1249,6 +1299,14 @@ proc playState(fx: int; name: string; dreaming: int): cstring =
 proc loopState(name: string): cstring = playState(imageFx, name & ".gif", 0)
 proc dreamState(name: string; dreaming: int): cstring = playState(dreamFx, name, dreaming)
 
+proc playAlone(name: string; file: Bytes; done: proc(trouble: string)) =
+  ## Leave a loop playing on the controller with nobody there. Any WLED 16 can:
+  ## its Image effect plays a GIF from its own storage.
+  upload(@[cstring(name & ".gif")], @[file.raw], loopState(name)) do (trouble: cstring):
+    done(if trouble != "": $trouble
+         elif imageFx < 0: "The file is on the controller, but this WLED has no Image effect to play it."
+         else: "")
+
 proc stopSending() =
   ## The tree can't take our frames and play by itself too.
   if sending:
@@ -1380,17 +1438,15 @@ for side in 0 .. 1:
       let f = e.target.files.first
       if not f.isNil:
         if side == 0: found[1] = @[]
-        readFilm(f, side)
-      e.target.value = "")
+        readFilm(f, side))
 ($$"blink").on("click", proc(e: Ev) =
   mapSay "Sending the pattern."
   stopSending()
   let
     (frames, delays) = pattern(Lights, 160)
     (w, h) = sides(Lights)
-  upload(@[cstring"blink.gif"], @[initLoop(frames, delays, w, h).gif.raw], loopState("blink")) do (trouble: cstring):
-    mapSay(if trouble != "": $trouble
-      elif imageFx < 0: "This WLED has no Image effect to play it."
+  playAlone("blink", initLoop(frames, delays, w, h).gif) do (trouble: string):
+    mapSay(if trouble != "": trouble
       else: "The tree is blinking. Film all of it from the front for 40 seconds, then choose the video here."))
 ($$"byCamera").on("click", proc(e: Ev) = useMap(true))
 ($$"bySliders").on("click", proc(e: Ev) = useMap(false))
@@ -1420,6 +1476,7 @@ if served():                                        # who gave us this page?
       small = arch == "esp8266"
       ($$"safe").hidden = false
       ($$"keepLoop").hidden = false
+      ($$"keepBox").hidden = false
       listLoops()
       onTree = true
       ($$"blinkBox").hidden = false
@@ -1493,12 +1550,20 @@ proc startTape() =
   run(true)
   if source == FromVideo and dreaming() < 100: rewindClip()
   clipAt = 0
-  tape = @[]
-  tapeAt = @[]
+  spool = Tape()
+  tapeClock = clock()
   taping = true
   ($$"tape").textContent = "Stop"
 
 ($$"tape").on("click", proc(e: Ev) = (if taping: cut() else: startTape()))
+($$"keepOn").on("click", proc(e: Ev) =
+  if source == FromVideo and not primed: return
+  touched = true                                    # leave the slider where it is
+  stopSending()
+  startTape()
+  keeping = true
+  ($$"keepOn").enable(false)
+  keepSay "Recording.")
 ($$"again").on("click", proc(e: Ev) =
   if previewing: preview(false)
   steppedAt = clock()
@@ -1515,12 +1580,9 @@ proc startTape() =
     return
   stopSending()
   ($$"putSay").textContent = "Uploading."
-  upload(@[cstring(name & ".gif")], @[loopFile.raw], loopState(name)) do (trouble: cstring):
-    let news =
-      if trouble != "": trouble
-      elif imageFx < 0: cstring"The file is on the controller, but this WLED has no Image effect to play it."
-      else: cstring("The tree is playing " & name & " by itself. You can close this page. To keep it after a power cut, save it as a preset in WLED.")
-    ($$"putSay").textContent = news
+  playAlone(name, loopFile) do (trouble: string):
+    ($$"putSay").textContent = cstring(if trouble != "": trouble
+      else: "The tree is playing " & name & " by itself. You can close this page. To keep it after a power cut, save it as a preset in WLED.")
     listLoops())
 for tight in [false, true]:
   capture tight:
@@ -1676,8 +1738,7 @@ proc work() =
   jobNews = @[]
   if jobs.len > 0:
     if not wound: ($$"wound").click()
-    nextJob()
-  e.target.value = "")
+    nextJob())
 
 proc frame() =
   work()
@@ -1686,8 +1747,14 @@ proc frame() =
     if not hidden(): playLoop()
     return
   if running and not hidden():
-    tick()
-    record()
+    if taping and not realTime():                       # no need to wait for it
+      let began = clock()
+      while taping and clock() - began < 30:
+        tick()
+        record()
+    else:
+      tick()
+      record()
   else: broadcast held                              # or WLED would give up on us
 discard every(frame, 40)
 discard every(proc() = (if previewing and not hidden(): firmware()), 24)    # WLED's own pace: 42 a second

@@ -1,6 +1,6 @@
 ## Does every target dream the same dream? Compare the output of
 ##   nim c -r same.nim    and    nim js -d:nodejs -r same.nim
-import dreambox, dither, gif, packets, player, seed, stage, tree
+import dreambox, dither, gif, packets, player, seed, stage, tape, tree
 
 var d = initDice(1234)
 
@@ -79,6 +79,24 @@ proc checkStage(clump: int; how: Dither) =
       hash = (hash * 31 + c[0].int * 7 + c[1].int * 3 + c[2].int) mod 1_000_003
   echo "stage ", clump, " ", how, " ", hash
 
+proc checkTape() =
+  ## Six seconds of a dot going round every two: with the seam hidden, five.
+  var t: Tape
+  for i in 0 ..< 150:
+    var rgb = newSeq[uint8](2700)
+    let at = (i * 18) mod 900
+    for c in 0 .. 2: rgb[at * 3 + c] = 255
+    t.add(rgb, i.float * 40)
+  let whole = t.keep(30, 30, seam = 25)
+  doAssert abs(whole.seconds - 5) < 0.05 and whole.file.opened.frames == whole.loop.frames
+  let room = whole.file.len div 3
+  doAssert t.keep(30, 30, room = room, seam = 25, shorten = true).file.len <= room
+  doAssert t.len == 150 and Tape().keep(30, 30).file.len == 0
+  var hash = 7
+  for b in whole.file: hash = (hash * 31 + b.int) mod 1_000_003
+  echo "tape ", hash
+
+checkTape()
 for how in Dither: checkStage(if how in {Bayer, Time}: 1 else: 5, how)
 for how in Dither: check("panel", panel(48, 30), 48, how)
 for how in Dither: check("tree", initTree(900, 15, 11.5, 1.6, 0).shape, 30, how)

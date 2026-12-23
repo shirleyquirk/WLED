@@ -39,7 +39,8 @@ lights is caught. That's what the sliders are for.
 - **The Image effect (WLED 16) plays a GIF from the controller's own storage.** On a
   strip, light n shows pixel n, so 900 lights are a 30 x 30 GIF. This is how the
   blinks, saved loops and videos run with no phone and no new firmware. It only
-  replays: endless dreaming needs the Dreambox effect.
+  replays: endless dreaming needs the Dreambox effect. `tape.nim` makes such a GIF
+  from anything that can give it colours.
 - **Live from a web page:** DDP over WebSocket `/ws` on 16. On 0.15, one whole
   frame per POST to `/json/state`: it paints the segment black before each one.
 - 0.15 holds replies back for up to a second. Pace on ping and pong instead.
@@ -52,6 +53,11 @@ lights is caught. That's what the sliders are for.
 - An iPhone loads nothing of a video but its size until it's told to play.
 - In Low Power Mode it won't play one without a tap. `play()` says
   `NotAllowedError`: show that, never swallow it.
+- **Unsolved:** on the first iPhone a picked clip sat at "Waiting for the video" in
+  build 20, in Low Power Mode or not. The same page plays the same clips in WebKit
+  on Linux, so it's the phone's handling, not our logic. Build 25 puts the player on
+  screen, reads the file into memory first, and after 3 seconds shows a play button
+  and what state it's stuck in.
 - A page served by the controller is http, so it can't use the camera, or decode
   GIFs with `ImageDecoder`. Hence filming with the camera app, and `giffile.nim`.
 
@@ -63,6 +69,8 @@ lights is caught. That's what the sliders are for.
 - `mpairs` over an array of arrays makes C++ that won't compile.
 - In an `importjs` pattern a bare `@` means "all the arguments", even in quotes.
 - `out` is a reserved word.
+- In JavaScript, `uint8(x)` of a float doesn't drop the fraction. Write
+  `uint8(int(x))`.
 
 ## Not yet tried on the real thing
 
