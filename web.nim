@@ -165,6 +165,10 @@ var
   fromAbove = true              # which way the preview looks
   spots: seq[Spot]
   shape: Shape
+  colours: array[3, Picture]    # the same, in colour, for playing it straight
+  real: seq[Colour]             # and how that falls on each light
+  faithful = true               # play video in its own colours
+  negative = false              # light the dark parts
   picture: Picture              # the video, always a rectangle
   light, level: Light           # its brightness at each light, and the dream's
   debt: Debt
@@ -187,6 +191,12 @@ var
 
 # --- watching ---
 
+proc dreaming(): int = mixE.value.num
+
+proc playing(): bool =
+  ## Showing a clip as it is: no box, no palette.
+  source == FromVideo and faithful and not tinted and dreaming() == 0
+
 proc fromVideo(): bool =
   if vid.readyState < 2: return false
   let
@@ -199,6 +209,9 @@ proc fromVideo(): bool =
   for i in 0 ..< w * h:
     let v = 0.3 * px[i * 4].float + 0.59 * px[i * 4 + 1].float + 0.11 * px[i * 4 + 2].float
     picture.cells[i] = v
+    for j in 0 .. 2:
+      let c = px[i * 4 + j].float
+      colours[j].cells[i] = if negative: 255 - c else: c
     inc histogram[min(255, int(v))]
   var (sum, l, u) = (0, -1, 255)
   for v in 0 .. 255:
@@ -214,11 +227,12 @@ proc fromVideo(): bool =
     total: Ramp
     n: array[7, int]
   for i in 0 ..< w * h:
-    let v = clamp((picture.cells[i] - lo) / (hi - lo), 0.0, 1.0)
+    var v = clamp((picture.cells[i] - lo) / (hi - lo), 0.0, 1.0)
+    if negative: v = 1 - v
     picture.cells[i] = v
     let k = min(6, int(v * 7))
     inc n[k]
-    for j in 0 .. 2: total[k][j] += px[i * 4 + j].float
+    for j in 0 .. 2: total[k][j] += colours[j].cells[i]
   for k in 0 .. 6:                                  # learn its colours too
     if n[k] > 0:
       for j in 0 .. 2:
@@ -230,6 +244,11 @@ proc watch() =
     if not fromVideo(): return
   else: show.next(picture, dice)
   if wound: (mapping.spun += spin / 60 * 0.04; fir.cover(picture, mapping, light)) else: light = picture.cells
+  if playing():
+    var channel = light
+    for j in 0 .. 2:
+      if wound: fir.cover(colours[j], mapping, channel) else: channel = colours[j].cells
+      for i, v in channel: real[i][j] = v
   light.dither(live, box.levels, (if where == Before: how else: Dither.None), shape, debt, dice)
   if primed: box.learn(last, live)
   primed = true
@@ -286,7 +305,7 @@ proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardab
   let pal = shadesOf(if thin: shades else: box.levels)
   var lit = newSeq[Colour](f.len)
   for i in 0 ..< f.len:
-    lit[i] = pal[if thin: shown[i] else: f[i]]
+    lit[i] = if playing(): real[i] else: pal[if thin: shown[i] else: f[i]]
     if ease > 0:
       for j in 0 .. 2: glow[i][j] += ease * (lit[i][j] - glow[i][j])
       lit[i] = glow[i]
@@ -405,8 +424,6 @@ proc broadcast(lit: seq[Colour]) =
   of Bridge: toBridge(lit)
   of Pixels: toHost(lit)
   of Text: toOld(lit)
-
-proc dreaming(): int = mixE.value.num
 
 proc tell() =
   let n = $box.seen.pretty
@@ -559,10 +576,15 @@ proc measure() =
   ($$"width").textContent = cstring($int(100 * fir.width + 0.5) & " cm")
 
 proc layout() =                                     # after a change of size or shape
-  let
+  var
     w = if wound: 64 else: resE.value.num
     h = w * 5 div 8
+  if wound and source == FromVideo and vid.videoWidth > 0:    # keep all of a clip
+    let long = max(vid.videoWidth, vid.videoHeight)
+    w = max(8, 96 * vid.videoWidth div long)
+    h = max(8, 96 * vid.videoHeight div long)
   picture = initPicture(w, h)
+  for c in colours.mitems: c = picture
   if wound:
     measure()
     shape = fir.shape
@@ -576,6 +598,7 @@ proc layout() =                                     # after a change of size or 
   shown = last
   debt = @[]
   glow = newSeq[Colour](shape.len)
+  real = glow
   grab.width = w
   grab.height = h
   for e in [outE, srcE]:
@@ -604,6 +627,7 @@ proc choose(s: Source) =
   ($$"fire").pressed(s == FromFire)
   ($$"sea").pressed(s == FromSea)
   ($$"fileL").toggle("on", s == FromVideo)
+  ($$"clip").hidden = s != FromVideo
   if s != FromVideo: vid.pause()
   start()
 
@@ -632,6 +656,14 @@ proc press(group: El, value: cstring) =
   choose(FromVideo)
   run(true)
   e.target.value = "")
+vid.on("loadedmetadata", proc(e: Ev) = (if source == FromVideo and wound: (layout(); start())))
+($$"faithful").on("click", proc(e: Ev) =
+  faithful = not faithful
+  ($$"faithful").pressed(faithful))
+($$"negative").on("click", proc(e: Ev) =
+  negative = not negative
+  ($$"negative").pressed(negative)
+  start())
 vid.on("error", proc(e: Ev) =
   if source == FromVideo:
     choose(FromFire)

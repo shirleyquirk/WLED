@@ -82,8 +82,9 @@ func cover*(tree: Tree; pic: Picture; m: Mapping; dst: var Light) =
     if m.above:
       let
         far = pow(tree.along(i), tree.taper * (1 - m.open) + 0.5 * m.open) / 2 / m.zoom
-        x = far * sin(angle) * pic.h.float / pic.w.float    # keep circles round
-        y = far * cos(angle)
+        side = min(pic.w, pic.h).float               # keep circles round
+        x = far * sin(angle) * side / pic.w.float
+        y = far * cos(angle) * side / pic.h.float
       dst[i] = pic.sample(0.5 + x - m.right, 0.5 + y - m.down)
     else:
       let x = 0.5 + arcsin(sin(angle)) / PI / m.zoom - m.right
