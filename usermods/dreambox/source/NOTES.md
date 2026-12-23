@@ -69,6 +69,20 @@ lights is caught. That's what the sliders are for.
 - A page served by the controller is http, so it can't use the camera, or decode
   GIFs with `ImageDecoder`. Hence filming with the camera app, and `giffile.nim`.
 
+## The page
+
+A review found twenty bugs, and nearly all were one thing started in the middle
+of another. Four rules in `web.nim` see to that now. Keep them, and add new
+buttons to `test/page/test_pairs.py`.
+
+- It's in one `Mode` at a time, and only `go` changes it.
+- A long job (reading a map, a queue of videos, sending files) calls `hold`, and
+  the other controls wait until `release`.
+- Files reach the controller only through `put`. It checks the room first and the
+  size after, because WLED says yes to a file before it has tried to store it.
+- Opening a file takes time, so `footage.open` ignores one that a later pick has
+  overtaken.
+
 ## Nim 1.6
 
 - In JavaScript, `for v in s.views` copies each whole object, seqs and all. One
@@ -80,15 +94,12 @@ lights is caught. That's what the sliders are for.
 - In JavaScript, `uint8(x)` of a float doesn't drop the fraction. Write
   `uint8(int(x))`.
 
-## Not yet tried on the real thing
-
-The Dreambox firmware. It passes its tests and has never run on a board.
-
 ## To do
 
 - [ ] Work the map out in the page itself, from two real phone videos on the
       phone. It's in there and passes its tests on a computer, but nobody has done
       it on an iPhone since the light reader was fixed; the map in use came from
       `recover`.
-- [ ] Flash the Dreambox firmware. It has never run on a real board.
+- [ ] Flash the Dreambox firmware. It passes its tests and has never run on a real
+      board.
 - [ ] See what "Disable WiFi sleep" does for the frame rate on the tree.

@@ -1,7 +1,7 @@
 ## The browser front end: buttons, video in, pixels out. The box itself is in dreambox.nim.
-import std/[algorithm, math, strutils, sugar]
+import std/[algorithm, math, sequtils, strutils, sugar]
 import browser, footage
-import dreambox, dither, scenes, palette, lay, tree, packets, player, seed, gif, giffile, stage,
+import dreambox, dither, scenes, palette, lay, tree, packets, player, seed, gif, stage,
        blink, survey, tape
 
 # --- state ---
@@ -47,6 +47,13 @@ type Dream = object               # a dream file and its name
 type Job = enum                   # for each file in turn
   Idle, Loading, Taping, Learning, Sending
 
+type Mode = enum
+  Live                          # watching and dreaming
+  Recording                     # and into a file as well
+  Keeping                       # and from there straight to the tree
+  Replaying                     # playing the file back
+  Previewing                    # behaving as the firmware does, with no phone
+
 type Dot = object                 # a light as drawn
   x, y: float
   front, on: bool
@@ -75,17 +82,20 @@ var
   copy: Bytes                   # a dream file, as the controller would have it
   copyPlayer: Player
   shelf: seq[Dream]             # dream files, as they'd be on the controller
-  previewing = false            # behaving as the firmware does, with no phone
+  shelfFor: seq[int]            # and the lights they were made for
   solo: Stage
   soloClip: Bytes
   soloName = ""
   steppedAt = 0.0
-  taping, replaying = false     # recording a loop, or playing it back
+  mode = Live
   spool: Tape                    # three bytes a light, in string order
   tapeClock = 0.0               # its time, in ms: often faster than ours
-  keeping = false               # what's being recorded goes straight to the tree
   job = Idle                    # preparing videos for the tree by itself
-  jobs: seq[Picked]
+  jobs: seq[tuple[name: string; file: Picked]]
+  jobTries = 0
+  onStage = 0                   # how many of them made it
+  holds = 0                     # reasons for the controls to wait
+  noticeEnds = 0.0
   jobSince = 0.0
   jobNews: seq[string]
   imageFx, dreamFx = -1         # the controller's effects that can play these
@@ -95,6 +105,7 @@ var
   loopFile: Bytes
   reelFile: Bytes
   reel: Loop                    # a loop opened again, as something to watch
+  reelNegative = false          # it was recorded with its dark parts lit
   reelOrder: seq[int]           # which frame to show at each tick
   reelAt = 0
   reelLight: array[LoopInks, float] # how bright each of its colours counts as
@@ -167,14 +178,16 @@ proc fromVideo(): bool =
       let c = px[i * 4 + j].float
       colours[j].cells[i] = if negative: 255 - c else: c
     inc histogram[min(255, int(v))]
-  var (sum, l, u) = (0, -1, 255)
+  var (sum, l, u, brightest) = (0, -1, 255, 0)
+  for v in 0 .. 255:
+    if histogram[v] > 0: brightest = v
   for v in 0 .. 255:
     sum += histogram[v]
     if l < 0 and sum.float > 0.03 * float(w * h): l = v
     if sum.float >= 0.985 * float(w * h):
       u = v
       break
-  footage.saw(u)
+  footage.saw(brightest)
   let ease = if primed: 0.03 else: 1.0
   lo += ease * (l.float - lo)
   hi += ease * (max(l + 12, u).float - hi)
@@ -196,6 +209,7 @@ proc fromVideo(): bool =
 
 proc openReel() =
   ## Learn a loop's black, white and seven colours, all at once.
+  let flip = negative != reelNegative
   reelOrder = @[]
   reelAt = 0
   var
@@ -225,12 +239,12 @@ proc openReel() =
     n: array[7, float]
   for i, v in reelLight.mpairs:
     v = clamp((grey[i] - lo) / (hi - lo), 0.0, 1.0)
-    if negative: v = 1 - v
+    if flip: v = 1 - v
     let k = min(6, int(v * 7))
     n[k] += count[i].float
     for j in 0 .. 2:
       let c = reel.palette[i][j].float
-      total[k][j] += count[i].float * (if negative: 255 - c else: c)
+      total[k][j] += count[i].float * (if flip: 255 - c else: c)
   for k in 0 .. 6:
     if n[k] > 0:
       for j in 0 .. 2: ramp[k][j] = total[k][j] / n[k]
@@ -250,7 +264,7 @@ proc fromLoop() =
     light[cell] += reelLight[ink]
     for j in 0 .. 2:
       let c = reel.palette[ink][j].float
-      real[cell][j] += (if negative: 255 - c else: c)
+      real[cell][j] += (if negative != reelNegative: 255 - c else: c)
   for i, n in share:
     light[i] /= n.float
     for c in real[i].mitems: c /= n.float
@@ -470,19 +484,27 @@ proc toHost(lit: seq[Colour]) =
   for packet in ddp(lit.bytes, small): queue.add packet.raw.message
   sendNext()
 
+proc recording(): bool = mode in {Recording, Keeping}
+
 proc realTime(): bool =
   ## Watching something that takes as long as it takes. All else can hurry.
   source == FromVideo and dreaming() < 100
 
 proc broadcast(lit: seq[Colour]) =
-  if not sending or hidden() or (taping and not realTime()): return
+  if not sending or hidden() or (recording() and not realTime()): return
   case route
   of Nowhere: discard
   of Bridge: toBridge(lit)
   of Pixels: toHost(lit)
   of Text: toOld(lit)
 
+proc notice(text: string) =
+  ## Say something, and leave it there long enough to read.
+  say.textContent = cstring(text)
+  noticeEnds = clock() + 6000
+
 proc tell() =
+  if clock() < noticeEnds: return
   let n = $box.seen.pretty
   say.textContent = cstring(
     if source == FromVideo and footage.stuck(): "Your phone isn't playing the video. Press play on it above. (" & footage.story() & ")"
@@ -503,9 +525,6 @@ proc glide() =
     if source != since or touched or warming or dreaming() >= 100: stop(timer)
     elif running: mixE.value = cstring($(dreaming() + 2))
   timer = every(nudge, 50)
-
-proc preview(yes: bool)
-proc stopTape()
 
 proc makeCopy() =
   ## Pack the dream into a file, colours and all, and play it from there.
@@ -564,22 +583,32 @@ proc tick() =
 
 proc tapeSay(text: string) = ($$"tapeSay").textContent = cstring(text)
 
-proc replay(yes: bool) =
-  replaying = yes
-  ($$"again").pressed(yes)
+proc go(to: Mode) =
+  ## One thing at a time: whatever it was doing, it stops.
+  mode = to
+  if not recording(): spool = Tape()
+  steppedAt = clock()
+  soloName = ""
+  ($$"tape").textContent = if recording(): "Stop" else: "Record"
+  ($$"keepOn").enable(to != Keeping)
+  ($$"again").pressed(to == Replaying)
+  ($$"solo").hidden = to != Previewing
+  ($$"preview").textContent = if to == Previewing: "Back to the page" else: "Preview it by itself"
 
 proc keepSay(text: string) = ($$"keepSay").textContent = cstring(text)
 proc playAlone(name: string; file: Bytes; done: proc(trouble: string))
 
 proc cut() =
   ## Stop recording, and make the file.
-  let once = realTime()                                 # a clip has its own ending
-  taping = false
-  ($$"tape").textContent = "Record"
+  let
+    once = realTime()                                   # a clip has its own ending
+    keeping = mode == Keeping
   let (w, h) = if wound: sides(Lights) else: (picture.w, picture.h)
   let kept = spool.keep(w, h, room = roomKB * 1000, seam = if once: 0 else: 25, shorten = keeping)
-  spool = Tape()
-  if kept.file.len == 0: return
+  go Live
+  if kept.file.len == 0:
+    if keeping: keepSay "Nothing was recorded. Try again?" else: tapeSay "Nothing was recorded. Try again?"
+    return
   loop = kept.loop
   loopFile = kept.file
   ($$"taped").hidden = false
@@ -587,11 +616,8 @@ proc cut() =
     $((loopFile.len + 999) div 1000) & " KB"
   let big = loopFile.len > roomKB * 1000
   tapeSay about & (if big: ". That's too big for the controller: record less." else: ".")
-  replay true
-  steppedAt = clock()
+  go Replaying
   if keeping:
-    keeping = false
-    ($$"keepOn").enable(true)
     if big: keepSay "It's too big for the space left. Delete something at /edit."
     else:
       keepSay "Sending it."
@@ -599,23 +625,19 @@ proc cut() =
         keepSay(if trouble != "": trouble else: "The tree is going by itself now, round and round: " & about &
           ". You can close this page. Its sliders do nothing until you press this again, or Broadcast.")
 
-proc stopTape() =
-  ## The page is starting over.
-  if taping:
-    taping = false
-    ($$"tape").textContent = "Record"
-    tapeSay ""
-    if keeping:
-      keeping = false
-      ($$"keepOn").enable(true)
-      keepSay "Stopped."
-  if replaying: replay false
+proc goLive(why = "") =
+  ## Back to the picture as it comes. `why` is for whoever was recording.
+  case mode
+  of Recording: tapeSay why
+  of Keeping: keepSay(if why == "": "Stopped." else: why)
+  else: discard
+  go Live
 
 proc record() =
   ## Called after every frame that's drawn.
-  if not taping or warming: return
+  if not recording() or warming or (source == FromVideo and not footage.settled()): return
   let
-    longest = if job == Taping or (keeping and realTime()): 60.0 elif keeping: 40.0 else: ($$"longest").value.num.float
+    longest = if job == Taping or (mode == Keeping and realTime()): 60.0 elif mode == Keeping: 40.0 else: ($$"longest").value.num.float
     looped = source == FromVideo and footage.time() < clipAt
   clipAt = footage.time()
   if realTime(): tapeClock = clock()
@@ -624,7 +646,7 @@ proc record() =
   if looped or spool.seconds > longest: cut()
   else:
     let said = "Recording: " & $int(spool.seconds) & " seconds."
-    if keeping: keepSay said else: tapeSay said
+    if mode == Keeping: keepSay said else: tapeSay said
 
 proc playLoop() =
   ## The recording, from the file's own palette, as WLED would show it.
@@ -679,8 +701,7 @@ proc cable() =
   footage.want(source == FromVideo and running and dreaming() < 100)
 
 proc start() =                                      # forget everything, watch again
-  if previewing: preview(false)
-  stopTape()
+  goLive()
   box = newBox(shape, if where == Before: shades else: MaxLevels)
   copySeen = 0
   primed = false
@@ -705,9 +726,9 @@ proc start() =                                      # forget everything, watch a
 proc redraw() =
   ## After a change of colours or dither. Playback has those baked in, so go
   ## back to the live picture.
-  if previewing: preview(false)
-  if replaying:
-    replay false
+  if mode == Previewing: go Live
+  if mode == Replaying:
+    go Live
     tapeSay "Back to the live picture, to show the change. Record again to keep it."
   swatches()
   if not running:
@@ -786,7 +807,9 @@ proc layout() =                                     # after a change of size or 
   next = last
   shown = last
   debt = @[]
-  shelf = @[]                                       # made for the old shape
+  if fir.cellOf != shelfFor:                        # made for other lights
+    shelfFor = fir.cellOf
+    shelf = @[]
   ($$"taped").hidden = true
   glow = newSeq[Colour](shape.len)
   real = glow
@@ -806,8 +829,16 @@ proc layout() =                                     # after a change of size or 
   ($$"clumpBox").hidden = not wound
   grain()
 
+proc nudge() =
+  ## A slider is on its way. If that adds or takes lights, all else must follow.
+  measure()
+  if wound and fir.shape.len != shape.len:
+    layout()
+    start()
+  redraw()
+
 proc run(yes: bool) =
-  stopTape()
+  goLive()
   running = yes
   ($$"play").textContent = if yes: "Pause" else: "Play"
   cable()
@@ -859,14 +890,14 @@ for id in [cstring"file", "many", "filmFront", "filmBack"]:
   let f = e.target.files.first
   if f.isNil: return
   openClip(f) do (ok: bool):
-    if not ok: say.textContent = "That GIF can't be read.")
+    if not ok: notice "That GIF can't be read.")
 footage.begin($$"vid",
   onSize = proc() = (if source == FromVideo and wound: (layout(); start())),
   onBad = proc() =
     if source == FromVideo:
       choose(FromFire)
       run(false)
-      say.textContent = cstring("This browser can't play that clip. Try an MP4. (" & footage.story() & ")"))
+      notice "This browser can't play that clip. Try an MP4. (" & footage.story() & ")")
 ($$"faithful").on("click", proc(e: Ev) =
   faithful = not faithful
   ($$"faithful").pressed(faithful))
@@ -876,7 +907,7 @@ footage.begin($$"vid",
   start())
 mixE.on("input", proc(e: Ev) =
   touched = true
-  if replaying: replay false
+  if mode == Replaying: go Live
   cable())
 panelE.on("pointerdown", proc(e: Ev) =              # throw in some light
   let
@@ -958,7 +989,7 @@ for id in Tweaks:
   let saved = kept(id)
   if saved != "": ($$id).value = saved
   capture id:
-    ($$id).on("input", proc(e: Ev) = (measure(); redraw()))
+    ($$id).on("input", proc(e: Ev) = nudge())
     ($$id).on("change", proc(e: Ev) = (keep(id, ($$id).value); layout(); start(); redraw()))
 if kept("round") == "yes": mapping.above = false
 if kept("base") == "no": ($$"base").checked = false
@@ -1009,6 +1040,7 @@ proc reopen(name: cstring) =
     if not wound: ($$"wound").click()
     reel = found
     reelFile = file
+    reelNegative = false
     choose(FromLoop)
     ($$"saved").press(name)
     ($$"loop").value = cstring(($name)[0 .. ^5])
@@ -1022,20 +1054,14 @@ proc listLoops() =
     for name in names:
       ($$"saved").addButton(name, cstring(($name)[0 .. ^5]), proc(e: Ev) = reopen(e.target.value))
 
+proc roomFor(freeKB: int) = roomKB = clamp(freeKB - 100, 0, 400)     # leave some for its settings
+
 proc playState(fx: int; name: string; dreaming: int): cstring =
   if fx < 0: ""                                     # nothing there to play it
   else: cstring("{\"on\":true,\"seg\":{\"id\":0,\"frz\":false,\"grp\":1,\"fx\":" & $fx &
     ",\"sx\":128,\"ix\":0,\"c1\":" & $(dreaming * 255 div 100) & ",\"n\":\"" & name & "\"}}")
 proc loopState(name: string): cstring = playState(imageFx, name & ".gif", 0)
 proc dreamState(name: string; dreaming: int): cstring = playState(dreamFx, name, dreaming)
-
-proc playAlone(name: string; file: Bytes; done: proc(trouble: string)) =
-  ## Leave a loop playing on the controller with nobody there. Any WLED 16 can:
-  ## its Image effect plays a GIF from its own storage.
-  upload(@[cstring(name & ".gif")], @[file.raw], loopState(name)) do (trouble: cstring):
-    done(if trouble != "": $trouble
-         elif imageFx < 0: "The file is on the controller, but this WLED has no Image effect to play it."
-         else: "")
 
 proc stopSending() =
   ## The tree can't take our frames and play by itself too.
@@ -1044,6 +1070,38 @@ proc stopSending() =
     handBack()
     ($$"send").pressed(false)
     air "Not sending."
+
+proc hold(why: string; canStop = false) =
+  ## A long job owns the page. The other controls wait, or they'd pull its
+  ## picture out from under it.
+  inc holds
+  freeze(true)
+  ($$"busy").hidden = false
+  ($$"busySay").textContent = cstring(why)
+  ($$"busyStop").hidden = not canStop
+
+proc release() =
+  dec holds
+  if holds > 0: return
+  freeze(false)
+  ($$"busy").hidden = true
+
+proc put(names: seq[cstring]; files: seq[Raw]; state: cstring; done: proc(trouble: string)) =
+  ## The only way onto the controller. `state` is what it should play then.
+  stopSending()
+  hold "Sending to the tree."
+  upload(names, files, state) do (trouble: cstring; freeKB: int):
+    release()
+    if freeKB >= 0: roomFor(freeKB)
+    done $trouble
+
+proc playAlone(name: string; file: Bytes; done: proc(trouble: string)) =
+  ## Leave a loop playing on the controller with nobody there. Any WLED 16 can:
+  ## its Image effect plays a GIF from its own storage.
+  put(@[cstring(name & ".gif")], @[file.raw], loopState(name)) do (trouble: string):
+    done(if trouble != "": trouble
+         elif imageFx < 0: "The file is on the controller, but this WLED has no Image effect to play it."
+         else: "")
 
 proc mapSay(text: string) = ($$"mapSay").textContent = cstring(text)
 
@@ -1114,22 +1172,31 @@ proc placeAll(dots: seq[seq[Seen]]): string =
   if good == 0: return "Only " & $seen & " lights could be read, which isn't enough. Darker room, closer, and keep the phone still?"
   measured = spots
   measuredBroad = s.broad
-  keep("map", cstring(saveMap()))
   setEnds(fresh = true)
   if not wound: ($$"wound").click()
   fromAbove = false
   useMap(true)
-  if onTree: upload(@[cstring"tree-map.txt"], @[saveMap().toBytes.raw], "", proc(trouble: cstring) = discard)
+  let whole = good == Strings.len
+  if whole:                                         # or it's no better than the last one
+    keep("map", cstring(saveMap()))
+    if onTree:
+      put(@[cstring"tree-map.txt"], @[saveMap().toBytes.raw], "") do (trouble: string):
+        if trouble != "": mapSay "The map is kept on this phone, but not on the tree. " & trouble
   order.sort(proc(a, b: (float, string)): int = cmp(a[0], b[0]))
   result = "Read " & $seen & " lights. From the top: "
   for (_, text) in order: result.add text & " "
-  if good < Strings.len: result.add "The rest couldn't be made out. "
+  if not whole: result.add "The rest couldn't be made out, so this map isn't kept: reload the page to have the last one back. "
   result.add "The lights fit to within " & formatFloat(s.error * 1.67, ffDecimal, 1) & " cm."
 
 proc readFilm(f: Picked; side: int) =
   ## Watch once for the rhythm, then go back for each picture.
+  if side == 1 and found[0].len == 0:
+    mapSay "Do the front first."
+    return
+  if side == 0: found[1] = @[]
   mapSay "Watching the video. Keep this page open."
   stopSending()
+  hold "Reading the lights."
   run(false)
   scan(f, proc(done: float) =
       mapSay(if done < 0: "Your phone won't start the video by itself. Tap here to start it."
@@ -1138,6 +1205,7 @@ proc readFilm(f: Picked; side: int) =
     let found2 = rounds(times, glows(small))
     if found2.len == 0:
       film.close()
+      release()
       run(true)
       mapSay(if times.len < 10: "This browser couldn't read that video: " & $film.why & "." else:
         "There's no whole round of blinking in that video. Start the pattern first, then film for 40 seconds.")
@@ -1154,11 +1222,9 @@ proc readFilm(f: Picked; side: int) =
       mapSay "Working out where they are."
       later(proc() =
         found[side] = finder.seen(Strings)
-        if side == 1 and found[0].len == 0:
-          mapSay "Do the front first."
-          return
         var all = @[found[0]]
         if found[1].len > 0: all.add found[1]
+        release()
         mapSay placeAll(all)
         run(true))
 
@@ -1166,12 +1232,9 @@ for side in 0 .. 1:
   capture side:
     ($$(if side == 0: cstring"filmFront" else: "filmBack")).on("change", proc(e: Ev) =
       let f = e.target.files.first
-      if not f.isNil:
-        if side == 0: found[1] = @[]
-        readFilm(f, side))
+      if not f.isNil: readFilm(f, side))
 ($$"blink").on("click", proc(e: Ev) =
   mapSay "Sending the pattern."
-  stopSending()
   let
     (frames, delays) = pattern(Lights, 160)
     (w, h) = sides(Lights)
@@ -1191,7 +1254,7 @@ for s in 0 ..< Strings.len:
     let was = kept(id)
     if was != "": ($$id).value = was
     capture id:
-      ($$id).on("input", proc(e: Ev) = (measure(); redraw()))
+      ($$id).on("input", proc(e: Ev) = nudge())
       ($$id).on("change", proc(e: Ev) = (keep(id, ($$id).value); layout(); start(); redraw()))
 
 proc settle(r: Route) =
@@ -1225,7 +1288,7 @@ if served():                                        # who gave us this page?
         ($$"noDream").hidden = dreamFx >= 0
         ($$"build").textContent = cstring($($$"build").textContent & ", on " & $about &
           (if dreamFx >= 0: "" else: ", no Dreambox"))
-      roomKB = clamp(freeKB - 100, 0, 400)          # and leave room for its settings
+      roomFor(freeKB)
       ($$"about").textContent = about
       settle(if version >= 16: Pixels else: Text)
       if route == Text: ($$"linear").checked = false    # that way WLED corrects them
@@ -1258,7 +1321,6 @@ proc safeName(id: cstring): string = cleaned(($$id).value)
     ($$"installed").textContent = "Give it a name, and let it watch for a while first."
     return
   makeCopy()
-  stopSending()
   ($$"installed").textContent = "Uploading."
   # Alongside a loop's own clip, if that's what it learned from.
   var
@@ -1267,37 +1329,32 @@ proc safeName(id: cstring): string = cleaned(($$id).value)
   if source == FromLoop:
     names.add cstring(name & ".gif")
     files.add reelFile.raw
-  upload(names, files, dreamState(name, dreaming())) do (trouble: cstring):
+  put(names, files, dreamState(name, dreaming())) do (trouble: string):
     let news =
       if trouble != "": trouble
-      elif dreamFx < 0: cstring(name & ".drm is on the controller, but this WLED has no Dreambox effect yet.")
-      else: cstring("The tree is dreaming " & name & " by itself. You can close this page.")
-    ($$"installed").textContent = news
+      elif dreamFx < 0: name & ".drm is on the controller, but this WLED has no Dreambox effect yet."
+      else: "The tree is dreaming " & name & " by itself. You can close this page."
+    ($$"installed").textContent = cstring(news)
     listLoops())
 
-proc startTape() =
-  if previewing: preview(false)
+proc startTape(to: Mode) =
   run(true)
   if source == FromVideo and dreaming() < 100: footage.rewind()
-  clipAt = 0
-  spool = Tape()
+  clipAt = footage.time()
   tapeClock = clock()
-  taping = true
-  ($$"tape").textContent = "Stop"
+  go to
 
-($$"tape").on("click", proc(e: Ev) = (if taping: cut() else: startTape()))
+($$"tape").on("click", proc(e: Ev) = (if recording(): cut() else: startTape(Recording)))
 ($$"keepOn").on("click", proc(e: Ev) =
   if source == FromVideo and not primed: return
   touched = true                                    # leave the slider where it is
   stopSending()
-  startTape()
-  keeping = true
-  ($$"keepOn").enable(false)
+  startTape(Keeping)
   keepSay "Recording.")
 ($$"again").on("click", proc(e: Ev) =
-  if previewing: preview(false)
-  steppedAt = clock()
-  replay(not replaying))
+  let playing = mode == Replaying
+  goLive()
+  if not playing: go Replaying)
 ($$"longest").on("input", proc(e: Ev) =
   ($$"longestV").textContent = cstring($($$"longest").value & " seconds"))
 ($$"putLoop").on("click", proc(e: Ev) =
@@ -1308,7 +1365,6 @@ proc startTape() =
   if loopFile.len > roomKB * 1000:
     ($$"putSay").textContent = "It's too big for the space left. Record less, or delete something at /edit."
     return
-  stopSending()
   ($$"putSay").textContent = "Uploading."
   playAlone(name, loopFile) do (trouble: string):
     ($$"putSay").textContent = cstring(if trouble != "": trouble
@@ -1326,7 +1382,10 @@ for tight in [false, true]:
 ($$"budget").on("input", proc(e: Ev) = ($$"budgetV").textContent = cstring($($$"budget").value & " KB"))
 ($$"budget").on("change", proc(e: Ev) = (if squeezed and not warming: makeCopy()))
 onLeave(proc() = (if sending and not hidden(): handBack()))
-onHide(proc() = (if sending and hidden(): handBack()))
+onHide(proc() =
+  if hidden():
+    if sending: handBack()
+    if recording() and realTime(): goLive("Stopped, because the page was hidden. Try again?"))
 onResize(grain)
 
 label()
@@ -1378,20 +1437,22 @@ proc firmware() =
   outC.plot(outI, held)
   broadcast held
 
-proc preview(yes: bool) =
-  previewing = yes
-  soloName = ""
-  ($$"solo").hidden = not yes
-  ($$"preview").textContent = if yes: "Back to the page" else: "Preview it by itself"
-
 proc jobSay(text: string) =
   ($$"jobSay").textContent = cstring(jobNews.join(" ") & " " & text)
 
 proc clipName(f: Picked): string =
-  let whole = $f.name
-  result = cleaned(cstring(whole[0 ..< max(1, whole.rfind('.'))]))
-  if result.len > 20: result = result[0 ..< 20]
-  if result == "": result = "clip"
+  ## Short, fit for a file, and not one that this lot has used already.
+  let
+    whole = $f.name
+    dot = whole.rfind('.')
+  var plain = cleaned(cstring(if dot > 0: whole[0 ..< dot] else: whole))
+  if plain.len > 18: plain = plain[0 ..< 18]
+  if plain == "": plain = "clip"
+  result = plain
+  var n = 1
+  while jobs.anyIt(it.name == result):
+    inc n
+    result = plain & $n
 
 proc enter(j: Job) =
   job = j
@@ -1407,46 +1468,57 @@ proc finishJob(news: string) =
 proc nextJob() =
   if jobs.len == 0:
     enter Idle
-    let last = $($$"soloNames").textContent
-    jobSay(if last == "": "" elif dreamFx >= 0: "The tree is playing. Its slider from watching to dreaming is in WLED."
-           elif onTree: "The tree is playing." else: "Now playing them as the tree would.")
+    release()
+    jobSay(
+      if not onTree: "Now playing them as the tree would."
+      elif onStage == 0: ""
+      elif dreamFx >= 0: "The tree is playing. Its slider from watching to dreaming is in WLED."
+      elif imageFx >= 0: "The tree is playing."
+      else: "But this WLED has no effect that can play them.")
     if shelf.len > 0 and not onTree:
       ($$"soloMix").value = "0"
-      preview(true)
+      go Previewing
     return
   enter Loading
-  jobSay "Opening " & clipName(jobs[0]) & "."
-  openClip(jobs[0]) do (ok: bool):
-    if not ok: finishJob(clipName(jobs[0]) & " can't be read.")
+  jobTries = 0
+  let name = jobs[0].name
+  jobSay "Opening " & name & "."
+  openClip(jobs[0].file) do (ok: bool):
+    if not ok and job == Loading and jobs[0].name == name: finishJob(name & " can't be read.")
 
 proc work() =
   ## Each file: record it once through, learn from the recording, send both.
   if job == Idle or job == Sending: return
-  let name = clipName(jobs[0])
+  if hidden():                                      # nothing plays, so nothing's late
+    jobSince = clock()
+    return
+  let name = jobs[0].name
   case job
   of Loading:
     if source == FromVideo and primed:
       enter Taping
-      startTape()
+      startTape(Recording)
     elif clock() - jobSince > 15000: finishJob(name & " wouldn't play.")
   of Taping:
-    if taping: jobSay "Shrinking " & name & ": " & $int((clock() - jobSince) / 1000) & " seconds."
-    elif not replaying: finishJob(name & " was interrupted.")
-    else:
+    if recording(): jobSay "Shrinking " & name & ": " & $int((clock() - jobSince) / 1000) & " seconds."
+    elif mode == Replaying:
       reel = loop
       reelFile = loopFile
+      reelNegative = negative
       enter Learning
       choose(FromLoop)
+    elif jobTries < 2:                              # the phone dropped it, or the page was hidden
+      inc jobTries
+      enter Loading
+    else: finishJob(name & " was interrupted.")
   of Learning:
-    if source != FromLoop: finishJob(name & " was interrupted.")
-    elif warming: jobSay "Learning from " & name & "."
+    if warming: jobSay "Learning from " & name & "."
     else:
       shelve(name)
       if not onTree:
         finishJob(name & " is ready.")
         return
       enter Sending
-      stopSending()
       jobSay "Sending " & name & "."
       var
         names = @[cstring(name & ".gif")]
@@ -1454,32 +1526,40 @@ proc work() =
       if dreamFx >= 0:
         names.add cstring(name & ".drm")
         files.add copy.raw
-      upload(names, files, if dreamFx >= 0: dreamState(name, 0) else: loopState(name)) do (trouble: cstring):
+      put(names, files, if dreamFx >= 0: dreamState(name, 0) else: loopState(name)) do (trouble: string):
         listLoops()
-        if trouble == "": finishJob(name & " is on the tree.")
+        if trouble == "":
+          inc onStage
+          finishJob(name & " is on the tree.")
         else:
-          jobs = @[jobs[0]]                         # the rest would fail too
-          finishJob($trouble)
+          jobs.setLen(1)                            # the rest would fail too
+          finishJob(trouble)
   else: discard
 
 ($$"many").on("change", proc(e: Ev) =
   if job != Idle: return
-  jobs = e.target.files.all
+  jobs = @[]
+  for f in e.target.files.all: jobs.add (clipName(f), f)
   jobNews = @[]
+  onStage = 0
   if jobs.len > 0:
     if not wound: ($$"wound").click()
+    hold("Working through your videos.", canStop = true)
     nextJob())
+($$"busyStop").on("click", proc(e: Ev) =
+  jobs.setLen(1)
+  if job != Sending: finishJob("Stopped."))
 
 proc frame() =
   work()
-  if previewing: return
-  if replaying:
+  if mode == Previewing: return
+  if mode == Replaying:
     if not hidden(): playLoop()
     return
   if running and not hidden():
-    if taping and not realTime():                       # no need to wait for it
+    if recording() and not realTime():                       # no need to wait for it
       let began = clock()
-      while taping and clock() - began < 30:
+      while recording() and clock() - began < 30:
         tick()
         record()
     else:
@@ -1487,12 +1567,11 @@ proc frame() =
       record()
   else: broadcast held                              # or WLED would give up on us
 discard every(frame, 40)
-discard every(proc() = (if previewing and not hidden(): firmware()), 24)    # WLED's own pace: 42 a second
+discard every(proc() = (if mode == Previewing and not hidden(): firmware()), 24)    # WLED's own pace: 42 a second
 ($$"preview").on("click", proc(e: Ev) =
-  if previewing:
-    preview(false)
-    return
-  stopTape()
+  let showing = mode == Previewing
+  goLive()
+  if showing: return
   if warming or box.seen < 100:
     ($$"previewSay").textContent = "Let it watch for a moment first."
     return
@@ -1502,4 +1581,4 @@ discard every(proc() = (if previewing and not hidden(): firmware()), 24)    # WL
     of FromSea: "sea"
     of FromVideo, FromLoop: "clip")
   ($$"soloMix").value = cstring($(dreaming() * 255 div 100))
-  preview(true))
+  go Previewing)

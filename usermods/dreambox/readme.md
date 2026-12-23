@@ -33,6 +33,7 @@ what and rolling dice, applied to lights and their neighbours. This usermod was
 written by an AI, Claude, with Benjamin Shirley-Quirk.
 
 `test/page/` tests the page: `test_page.py` in browsers made to misbehave,
-`test_send.py` with a WLED that is slow to answer, and
+`test_send.py` with a WLED that is slow to answer, `test_pairs.py` with one thing
+started in the middle of another, and
 `test_iphone.py` in Safari on a simulated iPhone. Its two video clips are in the
 public domain.

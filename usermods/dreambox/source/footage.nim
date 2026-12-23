@@ -11,6 +11,7 @@ import browser, giffile, packets
 proc play(v: El, no: proc(why: cstring)) {.importjs: "((v, no) => {const p = v.play(); if (p) p.catch(e => no(e.name))})(#, #)".}
 proc pause(v: El) {.importjs: "#.pause()".}
 proc reload(v: El) {.importjs: "#.load()".}
+proc seeking(v: El): bool {.importjs: "#.seeking".}
 proc paused(v: El): bool {.importjs: "#.paused".}
 proc time(v: El): float {.importjs: "#.currentTime".}
 proc rewind(v: El) {.importjs: "#.currentTime = 0".}
@@ -34,7 +35,10 @@ var
   since, asked, moved, was = 0.0
   dark = 0.0                      # when it went pitch black, after showing something
   lit = false                     # it has shown something
+  blacked = false                 # opened again for that, which is worth one try
   reopened = 0
+  picks = 0                       # a slow file must not replace a later one
+  shape: (int, int)               # the last size we told anyone about
   events: seq[string]
   sized, bad: proc()
 
@@ -49,6 +53,8 @@ proc isGif(): bool = film.w > 0
 proc size*(): (int, int) = (if isGif(): (film.w, film.h) else: (v.videoWidth, v.videoHeight))
 proc picture*(): El = (if isGif(): sheet else: v)
 proc ready*(): bool = not opening and (isGif() or v.readyState >= 2)
+proc settled*(): bool = isGif() or not v.seeking
+  ## It is where `rewind` sent it.
 proc stuck*(): bool =
   ## It should be moving, and hasn't for a while.
   wanted and not opening and not isGif() and clock() - moved > Patience
@@ -70,7 +76,9 @@ proc tend() =
     if not v.paused: v.pause()
     return
   let now = clock()
-  if dark > 0 and now - dark > Patience and reopened < 3: again "went black"
+  if dark > 0 and now - dark > Patience:
+    blacked = true
+    again "went black"
   elif v.time != was:
     if stuck(): note "moving"
     was = v.time
@@ -80,11 +88,12 @@ proc tend() =
   elif v.paused and now - asked > 400: ask()
 
 proc saw*(brightest: int) =
-  ## Tell it how bright the last picture was, 0..255. Phones have been seen to
-  ## show one frame and then nothing but black, while saying all is well.
+  ## Tell it how bright the last picture's brightest dot was, 0..255. Phones have
+  ## been seen to show one frame and then nothing but black, while saying all is
+  ## well. A film may go black too, but seldom in its first second.
   if brightest > 24: lit = true
-  if brightest > 0 or not lit: dark = 0
-  elif dark == 0: dark = clock()
+  if brightest > 0 or blacked or not lit: dark = 0
+  elif dark == 0 and v.time < 1: dark = clock()
 
 proc want*(yes: bool) =
   if yes and not wanted: moved = clock()
@@ -128,11 +137,20 @@ proc open*(f: Picked; done: proc(ok: bool)) =
   reopened = 0
   dark = 0
   lit = false
+  blacked = false
+  shape = (0, 0)
+  inc picks
+  let pick = picks
+  if not v.paused: v.pause()
   note "picked " & $f.kind & " " & $(f.bytes div 1000) & " KB"
   f.inMemory do (url: cstring):
+    if pick != picks:
+      revoke(url)
+      return
     address = url
     if f.isGif:
       fetchBytes(url) do (file: Bytes):
+        if pick != picks: return
         opening = false
         film = readGif(file)
         if film.w == 0 or not film.next:
@@ -168,6 +186,8 @@ proc begin*(player: El; onSize, onBad: proc()) =
   v.on("loadedmetadata", proc(e: Ev) =
     if address == "" or isGif(): return
     note $v.videoWidth & " x " & $v.videoHeight
+    if shape == size(): return                    # only opened again
+    shape = size()
     sized())
   v.on("error", proc(e: Ev) =
     if address == "" or isGif(): return
@@ -231,6 +251,12 @@ proc scan*(f: Picked, progress: proc(done: float),
       await new Promise(end => {
         let over = false; const stop = () => {over = true; end()};
         v.addEventListener('ended', stop, {once: true});
+        let seen = Date.now(), at = v.currentTime;
+        const watch = setInterval(() => {            // a phone may pause it, or lose it
+          if (over) return clearInterval(watch);
+          if (v.currentTime !== at) {at = v.currentTime; seen = Date.now()}
+          else if (Date.now() - seen > 15000) {film.why = 'it stopped part of the way through'; times.length = 0; stop()}
+          else if (v.paused && !v.ended) v.play().catch(() => {})}, 500);
         const next = v.requestVideoFrameCallback
           ? () => v.requestVideoFrameCallback((_, m) => {if (over) return; take(m.mediaTime); if (times[times.length - 1] > 90) stop(); else next()})
           : () => requestAnimationFrame(() => {if (over) return; take(v.currentTime); next()});
