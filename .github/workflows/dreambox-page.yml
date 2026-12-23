@@ -50,7 +50,8 @@ jobs:
   iphone:
     name: Safari on a simulated iPhone
     needs: page
-    if: always()
+    # Macs are scarce and slow to come. Say [iphone] in a commit message to ask for one.
+    if: always() && contains(github.event.head_commit.message, '[iphone]')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
