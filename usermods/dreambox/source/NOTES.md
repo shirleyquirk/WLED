@@ -96,6 +96,10 @@ better: neighbours are certain, nothing steps, and laying the picture differentl
 or turning it doesn't make it forget. A loop opened again has a colour for each
 light and no picture, so it still uses runs.
 
+"The grid behind it", under the picture, shows the dots before the tree looks at
+them, with a speck where each light is looking. It's the quickest way to see how
+much of a clip the tree misses.
+
 On the controller, a grid saves the 8 bytes a cell of neighbours, and needs 4 bytes
 a light (where it looks, in 1/256ths of a dot) and four multiplies a colour. The file
 format has no room for that yet, so for now each light takes its nearest dot there.

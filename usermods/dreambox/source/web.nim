@@ -32,6 +32,7 @@ const
   StringLength = 15.0             # metres, in all
   TreeHeight = 1.0
   Clumps = [20, 15, 12, 10, 9, 6, 5, 4, 3, 2, 1]    # what divides them evenly
+  (GridW, GridH) = (240, 150)     # and the grid behind it, which is blurred anyway
   (ViewW, ViewH) = (640, 400)     # how big it's drawn
 
 type Route = enum
@@ -124,6 +125,7 @@ var
   sights: seq[Sight]              # what each light sees of the grid; empty = there isn't one
   stamps: seq[Stamp]
   prints: seq[tuple[at: int; ink: float]]
+  wantGrid = false              # look at the grid, not the tree
   srcSeen = true                # the small picture is on the screen
   ticks = 0
   measured: seq[Spot]           # where the camera found the lights
@@ -391,6 +393,42 @@ proc plot(c: Canvas, img: Image, lit: seq[Colour]) =
       img.data[i * 4 + 3] = 255
   c.put(img)
 
+proc showingGrid(): bool =
+  wantGrid and sights.len > 0 and mode in {Live, Recording, Keeping}
+
+proc gridBox(): (float, float, float) =
+  ## Where the grid sits in its view: its corner, and the size of a dot.
+  let size = min(GridW / picture.w, GridH / picture.h)
+  ((GridW.float - size * picture.w.float) / 2, (GridH.float - size * picture.h.float) / 2, size)
+
+proc plotGrid(c: Canvas; img: Image; lit: seq[Colour]) =
+  ## The soft dots as they are before the tree looks at them, and a speck where
+  ## each light is looking.
+  let
+    (left, top, size) = gridBox()
+    (w, h) = (picture.w, picture.h)
+    fade = ($$"blur").value.num / 100
+  img.blacken
+  var across: seq[(int, int, float)]
+  let (wide, high) = (int(size * w.float), int(size * h.float))
+  for x in 0 ..< wide: across.add between((x.float + 0.5) / wide.float, w, fade)
+  for y in 0 ..< high:
+    let (y0, y1, fy) = between((y.float + 0.5) / high.float, h, fade)
+    for x in 0 ..< wide:
+      let
+        (x0, x1, fx) = across[x]
+        at = 4 * ((int(top) + y) * GridW + int(left) + x)
+      for j in 0 .. 2:
+        img.data[at + j] = (lit[y0 * w + x0][j] * (1 - fx) + lit[y0 * w + x1][j] * fx) * (1 - fy) +
+                           (lit[y1 * w + x0][j] * (1 - fx) + lit[y1 * w + x1][j] * fx) * fy
+  for i in 0 ..< sights.len:
+    template sight: Sight = sights[i]
+    if sight.dot[0] == Off: continue
+    let at = 4 * ((int(top) + min(high - 1, int(sight.at[1] * high.float))) * GridW +
+                  int(left) + min(wide - 1, int(sight.at[0] * wide.float)))
+    for j in 0 .. 2: img.data[at + j] = 90 + 0.65 * img.data[at + j].float
+  c.put(img)
+
 proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardable.} =
   ## `ease` fades between frames, like an LED's afterglow: 1 = no fade, 0 = off.
   let thin = thinned()
@@ -405,8 +443,10 @@ proc paint(c: Canvas, img: Image, f: Frame, ease = 0.0): seq[Colour] {.discardab
     if ease > 0:
       for j in 0 .. 2: glow[i][j] += ease * (lit[i][j] - glow[i][j])
       lit[i] = glow[i]
+  let grid = ease > 0 and showingGrid()              # only in the big picture
+  if grid and (ticks mod 2 == 0 or not running): c.plotGrid(img, lit)     # it takes longer to draw
   lit = if lining > 0 and wound and ease > 0: guide() else: lit.spread
-  c.plot(img, lit)
+  if not grid: c.plot(img, lit)
   lit
 
 proc bytes(lit: seq[Colour]; linear: bool): Bytes =
@@ -639,9 +679,25 @@ proc tick() =
 
 proc tapeSay(text: string) = ($$"tapeSay").textContent = cstring(text)
 
+proc fitView() =
+  ## The big picture's size depends on what it's showing.
+  let
+    grid = showingGrid()
+    (w, h) = if grid: (GridW, GridH) elif wound: (ViewW, ViewH) else: (picture.w, picture.h)
+  panelE.toggle("smooth", grid)
+  ($$"views").hidden = sights.len == 0
+  ($$"asGrid").pressed(wantGrid)
+  ($$"asTree").pressed(not wantGrid)
+  if not outC.isNil and outE.width == w and outE.height == h: return
+  outE.width = w
+  outE.height = h
+  outC = outE.canvas
+  outI = outC.image(w, h)
+
 proc go(to: Mode) =
   ## One thing at a time: whatever it was doing, it stops.
   mode = to
+  fitView()
   if not recording(): spool = Tape()
   steppedAt = clock()
   soloName = ""
@@ -873,14 +929,12 @@ proc layout() =                                     # after a change of size or 
   real = glow
   grab.width = w
   grab.height = h
-  for e in [outE, srcE]:
-    e.width = if wound: ViewW else: w
-    e.height = if wound: ViewH else: h
-  outC = outE.canvas
+  srcE.width = if wound: ViewW else: w
+  srcE.height = if wound: ViewH else: h
+  fitView()
   srcC = srcE.canvas
   grabC = grab.canvas
-  outI = outC.image(outE.width, outE.height)
-  srcI = srcC.image(outE.width, outE.height)
+  srcI = srcC.image(srcE.width, srcE.height)
   panelE.setVar("--w", w)
   panelE.setVar("--h", h)
   ($$"resBox").hidden = wound
@@ -994,7 +1048,12 @@ panelE.on("pointerdown", proc(e: Ev) =              # throw in some light
   for i in 0 ..< shape.len:
     if not wound and hypot(shape.x[i].float - x, shape.y[i].float - y) <= near:
       view[i] = uint8(box.levels - 1)
-  if wound:
+  if showingGrid():
+    let (left, top, size) = gridBox()
+    for i in 0 ..< shape.len:
+      if hypot(left + (shape.x[i].float + 0.5) * size - x, top + (shape.y[i].float + 0.5) * size - y) <= near:
+        view[i] = uint8(box.levels - 1)
+  elif wound:
     for i, dot in dots:
       if dot.on and dot.front and hypot(dot.x - x, dot.y - y) <= near:
         let cell = if sights.len > 0: sights[i].nearest else: fir.cellOf[i]
@@ -1035,6 +1094,12 @@ for yes in [false, true]:
       ($$"hard").pressed(not soft)
       layout()
       start()
+      redraw())
+for yes in [false, true]:
+  capture yes:
+    ($$(if yes: cstring"asGrid" else: "asTree")).on("click", proc(e: Ev) =
+      wantGrid = yes
+      fitView()
       redraw())
 srcE.whenSeen(proc(yes: bool) = srcSeen = yes)
 resE.on("change", proc(e: Ev) = (layout(); start(); redraw()))
