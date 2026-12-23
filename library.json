@@ -1,0 +1,8 @@
+{
+  "name": "dreambox",
+  "build": {
+    "libArchive": false,
+    "srcDir": ".",
+    "srcFilter": "+<dreambox.cpp> +<nim/*.cpp>"
+  }
+}
