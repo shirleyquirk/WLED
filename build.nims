@@ -8,6 +8,7 @@ mkDir tmp
 exec "nim c --hints:off -d:danger --passC:-ffp-contract=off -o:" & tmp / "same same.nim"
 exec "nim js --hints:off -d:danger -d:nodejs -o:" & tmp / "same.js same.nim"
 doAssert gorge(tmp / "same") == gorge("node " & tmp / "same.js"), "native and JS dream differently"
+exec "nim c --hints:off --warnings:off -d:release -o:" & tmp / "surveyed -r surveyed.nim"
 exec "nim js --hints:off -d:danger -o:" & tmp / "web.js web.nim"
 # So one copy can be told from another: a number that goes up with every commit.
 let build = "build " & $(parseInt(gorge("git rev-list --count HEAD")) +

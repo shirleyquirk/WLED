@@ -56,7 +56,11 @@ proc name(f: File): cstring {.importjs: "(#.name)".}
 proc all(f: Files): seq[File] {.importjs: "Array.from(#)".}
 proc fillWith(i: Image, b: Bytes) {.importjs: "#.data.set(#)".}
 proc revoke(u: cstring) {.importjs: "URL.revokeObjectURL(#)".}
-proc play(v: El) {.importjs: "#.play().catch(() => {})".}
+proc play(v: El) {.importjs: "((v) => v.play().then(() => {v.why = ''}, e => {v.why = e.name}))(#)".}
+proc why(v: El): cstring {.importjs: "(#.why || '')".}
+proc paused(v: El): bool {.importjs: "#.paused".}
+proc onTap(f: proc()) {.importjs: """
+  (f => ['click', 'touchend'].forEach(e => document.addEventListener(e, f, true)))(#)""".}
 proc pause(v: El) {.importjs: "#.pause()".}
 proc fill(e: El, r, g, b: float) {.importjs: "#.style.background = 'rgb(' + [#, #, #].join(' ') + ')'".}
 proc paintStrip(e: El, css: cstring) {.importjs: "#.style.background = #".}
@@ -116,7 +120,7 @@ proc scan(f: File, progress: proc(done: float),
     // Plays a video through at double speed, keeping tiny copies of its frames.
     const v = document.createElement('video'), url = URL.createObjectURL(file);
     v.muted = true; v.playsInline = true; v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.preload = 'auto'; v.src = url;
-    v.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0;pointer-events:none';
+    v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none';
     document.body.append(v);
     const film = {v, close() {v.pause(); v.remove(); URL.revokeObjectURL(url)}};
     const times = [], small = [];
@@ -141,7 +145,14 @@ proc scan(f: File, progress: proc(done: float),
         times.push(t); small.push(Array.from(sum, a => a / (3 * B * B) | 0));
         progress(Math.min(1, t / v.duration));
       };
-      await Promise.race([v.play(), new Promise((_, no) => setTimeout(() => no(new Error('it would not play')), 15000))]);
+      const start = () => Promise.race([v.play(), new Promise((_, no) => setTimeout(() => no(new Error('it would not play')), 15000))]);
+      try { await start(); } catch (e) {
+        if (e.name !== 'NotAllowedError') throw e;
+        progress(-1);                               // it wants to be asked by hand
+        await new Promise((yes, no) => {
+          const tap = () => start().then(() => {document.removeEventListener('click', tap, true); yes()}, no);
+          document.addEventListener('click', tap, true)});
+      }
       v.playbackRate = 2;
       await new Promise(end => {
         let over = false; const stop = () => {over = true; end()};
@@ -699,7 +710,10 @@ proc broadcast(lit: seq[Colour]) =
 proc tell() =
   let n = $box.seen.pretty
   say.textContent = cstring(
-    if source == FromVideo and not primed: "Waiting for the video."
+    if source == FromVideo and not primed:
+      if vid.why == "NotAllowedError":
+        "Your phone won't start the video by itself (it does that in Low Power Mode). Tap the picture to start it."
+      else: "Waiting for the video." & (if vid.why != "" and vid.why != "AbortError": " (" & $vid.why & ")" else: "")
     elif warming: "Watching. " & n & " frames so far."
     elif dreaming() == 100: "Cable out. It is running on " & n & " remembered frames."
     elif dreaming() == 0: "Showing the video as it comes in. " & n & " frames watched."
@@ -1073,6 +1087,8 @@ vid.on("loadedmetadata", proc(e: Ev) = (if source == FromVideo and wound and not
   negative = not negative
   ($$"negative").pressed(negative)
   start())
+onTap(proc() =                                      # a phone may insist on being asked by hand
+  if source == FromVideo and running and dreaming() < 100 and not isFilm() and vid.paused: vid.play())
 vid.on("error", proc(e: Ev) =
   if source == FromVideo and not isFilm():
     choose(FromFire)
@@ -1327,7 +1343,9 @@ proc readFilm(f: File; side: int) =
   mapSay "Watching the video. Keep this page open."
   stopSending()
   run(false)
-  scan(f, proc(done: float) = mapSay("Watching the video: " & $int(done * 100) & "%.")) do (
+  scan(f, proc(done: float) =
+      mapSay(if done < 0: "Your phone won't start the video by itself. Tap here to start it."
+             else: "Watching the video: " & $int(done * 100) & "%.")) do (
       times: seq[float]; small: seq[Bytes]; w, h: int; film: Film):
     let found2 = rounds(times, glows(small))
     if found2.len == 0:
@@ -1376,7 +1394,7 @@ for side in 0 .. 1:
       else: "The tree is blinking. Film all of it from the front for 40 seconds, then choose the video here."))
 ($$"byCamera").on("click", proc(e: Ev) = useMap(true))
 ($$"bySliders").on("click", proc(e: Ev) = useMap(false))
-const GivenMap = staticRead("tree-map.txt")
+const GivenMap = staticRead("trees/first/tree-map.txt")
 let ownMap = loadMap($kept("map"))                 # measured in this browser
 if ownMap or loadMap(GivenMap):   # or the one this page came with
   setEnds()

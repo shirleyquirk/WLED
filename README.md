@@ -32,8 +32,15 @@ Or serve it from a computer, which finds WLED by itself and uses UDP:
 
 With `--lan`, anyone on your network can control the lights.
 
+`NOTES.md` is what we learned the hard way.
+
 To match your own tree, use "Where the lights are" on the page: it finds every
 light from a phone video. `Lights`, `Strings` and `StringLength` are in `web.nim`.
+
+The page goes by, in this order: a map measured in that browser; `tree-map.txt` on
+the controller, if there is one; and the one built in, `trees/first/tree-map.txt`.
+
+`tree-layout.json` has the same places in centimetres, for anything else to use.
 
 Built with Nim 1.6.14. `build.nims` also needs Node, to check that the native
 and JavaScript builds dream identical frames.
@@ -48,6 +55,9 @@ and JavaScript builds dream identical frames.
 | `tree.nim` | An even spiral, to go by until the real tree is measured |
 | `blink.nim` | Every light blinks its number; finds them all in a video of that |
 | `survey.nim` | From dots in a video to places on the tree, the unseen back included |
+| `recover.nim` | The same from the command line, with pictures to check it by |
+| `surveyed.nim` | Checks that the first real tree still comes out right |
+| `trees/` | That tree: its lights as seen, its layout. And pretend trees to test on |
 | `palette.nim` | Palettes as curves through colour space, and which points to pick |
 | `temper.nim` | Temper colours, from the interference of light in oxide on steel |
 | `scenes.nim` | A synthetic fire and sea to watch |

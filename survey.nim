@@ -222,6 +222,23 @@ func quantile(v: seq[float]; q: float): float =
   if v.len == 0: return 0
   v.sorted[min(v.high, int(q * v.len.float))]
 
+func tidy(dots: seq[Seen]; strings: openArray[int]; pitch: float): seq[Seen] =
+  ## Without loners: a light must be within the string's reach of at least half
+  ## of the two seen before it and the two seen after.
+  var first = 0
+  for count in strings:
+    var mine: seq[Seen]
+    for d in dots:
+      if d.light >= first and d.light < first + count: mine.add d
+    for i, d in mine:
+      var near, far = 0
+      for j in max(0, i - 2) .. min(mine.high, i + 2):
+        if j == i: continue
+        let reach = (1.3 * abs(mine[j].light - d.light).float + 2) * pitch
+        if hypot(mine[j].x - d.x, mine[j].y - d.y) <= reach: inc near else: inc far
+      if near >= far and near > 0: result.add d
+    first += count
+
 func outline(s: Survey; dots: seq[Seen]; radius: var array[Rings, float]): (float, float) =
   ## The trunk's line, and the width at each height, from the outermost dots.
   ## In the pixels of whichever video they're from.
@@ -281,6 +298,9 @@ func loose(s: Survey; t: Strand; atEnd: bool): int =
         if v.dots[m].light != light: continue
         let d = v.dots[m]
         let h = (d.y - v.y0) / v.size
+        # A stray: further from the last one than the string could reach.
+        if begun[i] and hypot(last[i].x - d.x, last[i].y - d.y) >
+            (1.3 * float(abs(last[i].light - d.light)) + 2) * s.pitch * v.size: continue
         inc n
         off += abs(d.x - v.x0 - v.x1 * h) / (v.size * s.wide(h))
         if begun[i]:
@@ -490,10 +510,9 @@ func spread(s: Survey): float =
           off.add hypot(x - d.x, y - d.y)
   off.quantile(0.5)
 
-func survey*(videos: seq[seq[Seen]]; strings: openArray[int]): Survey =
-  ## `videos` are the lights found in each, the front first. `strings` is how
+func survey*(seen: seq[seq[Seen]]; strings: openArray[int]): Survey =
+  ## `seen` are the lights found in each video, the front first. `strings` is how
   ## many lights are on each string.
-  if videos.len == 0 or videos[0].len < 40: return
   func pitchOf(dots: seq[Seen]): float =
     ## Between lights a few apart, where they aren't foreshortened.
     var
@@ -505,6 +524,9 @@ func survey*(videos: seq[seq[Seen]]; strings: openArray[int]): Survey =
       if j < dots.len and dots[j].light <= dots[i].light + 8:
         gaps.add hypot(dots[i].x - dots[j].x, dots[i].y - dots[j].y) / float(dots[j].light - dots[i].light)
     gaps.quantile(0.9)
+  var videos: seq[seq[Seen]]
+  for dots in seen: videos.add dots.tidy(strings, dots.pitchOf)
+  if videos.len == 0 or videos[0].len < 40: return
   result.pitch = videos[0].pitchOf
   var first = 0
   for count in strings:
@@ -609,3 +631,15 @@ func where*(s: Survey; v: View; light: int): (float, float) =
   for t in s.strands:
     if t.ok and light >= t.first and light < t.first + t.count:
       return s.project(v, t.turn.at(float(light - t.first)), t.height.at(float(light - t.first)), t.flare.at(float(light - t.first)))
+
+func tall*(s: Survey): float =
+  ## The tree's height, in gaps between lights.
+  var
+    lo = Inf
+    hi = -Inf
+  for t in s.strands:
+    if t.ok:
+      for i in t.a ..< t.b:
+        lo = min(lo, t.height.at(i.float))
+        hi = max(hi, t.height.at(i.float))
+  (hi - lo) / s.pitch

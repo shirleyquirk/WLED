@@ -5,3 +5,6 @@ index.html
 *.js
 /serve
 *.htm
+/surveyed
+/recover
+*.ppm
