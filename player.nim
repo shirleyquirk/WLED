@@ -1,21 +1,27 @@
-## Plays a dream file. This is the part that runs on a microcontroller, so it
-## allocates nothing: the caller owns the file and the frames.
+## Plays a dream file. This is the part that runs on a microcontroller.
 ##
-##   header   "DRMB", version 1, levels, flags, frames a second,
-##            cells (u16), seven RGB colours (sRGB), one spare byte     32 bytes
+##   header   "DRMB", version 2, levels, flags (1 = the first light is the last
+##            cell), frames a second, cells (u16), lights per cell, dither,
+##            shades (0 = show the levels as they are), 3 spare;
+##            seven sRGB colours, for the shades or else the levels;
+##            1 spare; how bright each level is, for dithering (7 x u16);
+##            the level of each colour in the clip's palette (64);
+##            the clip's size in bytes (u32), 0 = there's no clip        120 bytes
 ##   shape    for each cell: above (u16), below (u16), 65535 = nobody;
-##            zone in the low 4 bits, 16 = no left, 32 = no right        5 each
+##            zone in the low 4 bits, 16 = no left, 32 = no right;
+##            place in an 8 x 8 pattern, x + 8 y                         6 each
 ##   seed     "DRM1", levels, 0, rows in each of the four tables (4 x u16),
 ##            remembered share of each level (7 x u16)                  28 bytes
 ##            rows, sorted by key: key in the low 20 bits, then seven
 ##            4-bit weights                                              6 each
 ##
 ## All numbers are little-endian. Left and right are the cells before and after.
+## The clip is a GIF from gif.nim, in a file of its own: see stage.nim.
 import dreambox
 
 const
-  FileHeader = 32
-  CellBytes = 5
+  FileHeader* = 120
+  CellBytes = 6
   SeedHeader* = 28
   RowBytes* = 6
   Nobody = 65535
@@ -23,7 +29,7 @@ const
 
 type Player* = object
   cells*: int                     # 0 = nothing open
-  levels: int
+  levels*: int
   rows: int                       # where the seed's rows start in the file
   first: array[Tables + 1, int]   # each table's first row, and the end
   target, now: Shares
@@ -36,10 +42,32 @@ func reads(b: openArray[uint8]; at: int; text: string): bool =
     if b[at + i] != uint8(c): return false
   true
 
+func reversed*(file: openArray[uint8]): bool = (file[6] and 1) != 0
+func fps*(file: openArray[uint8]): int = max(1, file[7].int)
+func clump*(file: openArray[uint8]): int = max(1, file[10].int)
+func dither*(file: openArray[uint8]): int = file[11].int
+func shades*(file: openArray[uint8]): int = file[12].int
+func colour*(file: openArray[uint8]; shade, channel: int): uint8 = file[16 + 3 * shade + channel]
+func bright*(file: openArray[uint8]; level: int): Real = Real(file.u16(38 + 2 * level)) / 65535
+func levelOf*(file: openArray[uint8]; ink: int): int = file[52 + ink].int
+func clipSize*(file: openArray[uint8]): int = file.u16(116) or file.u16(118) shl 16
+
+func above*(file: openArray[uint8]; cell: int): int =
+  result = file.u16(FileHeader + cell * CellBytes)
+  if result == Nobody: result = Off
+func below*(file: openArray[uint8]; cell: int): int =
+  result = file.u16(FileHeader + cell * CellBytes + 2)
+  if result == Nobody: result = Off
+func left*(file: openArray[uint8]; cell: int): int =
+  if (file[FileHeader + cell * CellBytes + 4] and 16) != 0: Off else: cell - 1
+func right*(file: openArray[uint8]; cell: int): int =
+  if (file[FileHeader + cell * CellBytes + 4] and 32) != 0: Off else: cell + 1
+func pattern*(file: openArray[uint8]; cell: int): int = file[FileHeader + cell * CellBytes + 5].int
+
 func open*(p: var Player; file: openArray[uint8]): bool =
   ## Everything in the file is checked here, once, so `dream` needn't.
   p.cells = 0
-  if file.len < FileHeader + SeedHeader or not file.reads(0, "DRMB") or file[4] != 1: return
+  if file.len < FileHeader + SeedHeader or not file.reads(0, "DRMB") or file[4] != 2: return
   let
     cells = file.u16(8)
     levels = file[5].int
@@ -52,8 +80,9 @@ func open*(p: var Player; file: openArray[uint8]): bool =
       below = file.u16(FileHeader + i * CellBytes + 2)
     if above != Nobody and above >= i: return     # must be done already
     if below != Nobody and below >= cells: return
-  if (file[FileHeader + 4] and 16) == 0: return   # nothing before the first
-  if (file[seed - 1] and 32) == 0: return         # or after the last
+  if (file[FileHeader + 4] and 16) == 0: return             # nothing before the first
+  if (file[seed - 2] and 32) == 0: return                   # or after the last
+  if file.shades == 1 or file.shades > MaxLevels: return
   if not file.reads(seed, "DRM1") or file[seed + 4].int != levels: return
   for t in 0 ..< Tables: p.first[t + 1] = p.first[t] + file.u16(seed + 6 + 2 * t)
   p.rows = seed + SeedHeader
@@ -64,10 +93,6 @@ func open*(p: var Player; file: openArray[uint8]): bool =
   p.levels = levels
   p.cells = cells
   true
-
-func fps*(file: openArray[uint8]): int = file[7].int
-func reversed*(file: openArray[uint8]): bool = (file[6] and 1) != 0
-func colour*(file: openArray[uint8]; level, channel: int): uint8 = file[10 + 3 * level + channel]
 
 func find(p: Player; file: openArray[uint8]; table, key: int): int =
   ## Where this key's row is, or -1.

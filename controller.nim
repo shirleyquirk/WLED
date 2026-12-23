@@ -1,26 +1,45 @@
-## The player as a few plain functions, for WLED to call. This is what becomes
-## C++: see controller.nims. One dream at a time. To C++, each openArray is a
-## pointer and then a length.
-import dreambox, player
+## The stage as a few plain functions, for WLED to call. This is what becomes
+## C++: see cpp.nims. One show at a time. Its memory comes from malloc, so ask
+## dreamNeeds() first and check there's plenty: Nim gives up if malloc fails.
+import stage
 
-var current: Player
+proc clipRead(at: int32; into: ptr uint8; bytes: int32): int32 {.importc, cdecl.}
+  ## WLED's part: read the clip's file from byte `at`. Gives how many it got.
 
-proc dreamOpen(file: openArray[uint8]; luck: uint32): int32 {.exportc.} =
-  ## How many lights it has, or 0 if it isn't a dream.
-  current.dice = initDice(luck)
-  if current.open(file): current.cells.int32 else: 0
+var current: Stage
 
-proc dreamNoise(frame: var openArray[uint8]) {.exportc.} = current.noise(frame)
+proc fetch(at: int; into: var seq[uint8]): int =
+  max(0, min(into.len, clipRead(at.int32, addr into[0], into.len.int32).int))
 
-proc dreamStep(file, last: openArray[uint8]; next: var openArray[uint8]) {.exportc.} =
-  current.dream(file, last, next, last, 0)
+proc dreamNeeds(bytes, cells, lights: int32): int32 {.exportc, used.} =
+  ## Memory for a dream file this big. `lights` is 0 without a clip.
+  int32(bytes.int + bytesFor(cells.int, lights.int))
 
-proc dreamColour(file: openArray[uint8]; level: int32): uint32 {.exportc.} =
+proc dreamRoom(bytes: int32): ptr uint8 {.exportc.} =
+  ## Where to put the dream file. Then call dreamOpen().
+  current = Stage()
+  current.file = newSeq[uint8](bytes)
+  addr current.file[0]
+
+proc dreamOpen(luck: uint32; clipSize: int32): int32 {.exportc.} =
+  ## How many lights it's for, or 0 if it isn't a dream. `clipSize` is the
+  ## size of the file that clipRead() reads, or 0.
+  if current.open(luck, clipSize.int, fetch): current.lights.int32 else: 0
+
+proc dreamClose() {.exportc.} = current = Stage()
+proc dreamFps(): int32 {.exportc.} = current.fps.int32
+proc dreamHasClip(): bool {.exportc.} = current.hasClip
+proc dreamShades(): int32 {.exportc.} = current.shades.int32
+
+proc dreamStep(dreaming: uint8) {.exportc.} =
+  ## One frame. 0 = just the clip, 255 = just the dream.
+  current.step(dreaming.int, fetch)
+
+proc dreamRepaint(shade: int32; rgb: uint32) {.exportc.} =
+  current.repaint(shade.int, uint8(rgb shr 16 and 255), uint8(rgb shr 8 and 255), uint8(rgb and 255))
+proc dreamOwnColours() {.exportc.} = current.ownColours()
+
+proc dreamColour(light: int32; fade: uint8): uint32 {.exportc.} =
   ## 0xRRGGBB, sRGB.
-  file.colour(level.int, 0).uint32 shl 16 or file.colour(level.int, 1).uint32 shl 8 or
-    file.colour(level.int, 2).uint32
-
-proc dreamSpeed(file: openArray[uint8]): int32 {.exportc.} =
-  ## Frames a second, negative if the string runs from the last cell.
-  let fps = max(1, file.fps).int32
-  if file.reversed: -fps else: fps
+  let c = current.colour(light.int, fade.int)
+  c[0].uint32 shl 16 or c[1].uint32 shl 8 or c[2].uint32

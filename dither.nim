@@ -2,76 +2,85 @@
 import dreambox
 
 type
-  Light* = seq[float]           # brightness 0..1, one per cell
+  Light* = seq[Real]            # brightness 0..1, one per cell
   Dither* = enum
     None = "none", Bayer = "bayer", Noise = "noise",
     Floyd = "floyd", Atkinson = "atkinson",
     Golden = "golden", String = "string", Time = "time"
-  Debt* = seq[float]            # what each cell still owes: only Time keeps it
+  Debt* = seq[Real]             # what each cell still owes: only Time keeps it
 
-func bayer(x, y: int): float =
+func bayer(x, y: int): Real =
   ## 8x8 threshold: interleave the bits of x xor y with the bits of y.
   var v = 0
   for b in 0 .. 2:
     v = v or (((x xor y) shr b) and 1) shl (5 - 2 * b)
     v = v or ((y shr b) and 1) shl (4 - 2 * b)
-  (v.float + 0.5) / 64
+  (Real(v) + 0.5) / 64
 
-func golden(i: int): float =
+func golden(i: int): Real =
   ## Steps of the golden ratio never bunch up, however long the run.
   let v = (i.float + 0.5) * 0.6180339887498949
-  v - float(int(v))
+  Real(v - float(int(v)))
 
-func diffuse(src: Light; dst: var Frame; shades: int; how: Dither; s: Shape) =
-  ## Hand each cell's rounding error to neighbours that haven't been done yet.
-  let top = float(shades - 1)
-  var work = src
-  for i in 0 ..< src.len:
-    let
-      q = max(0, min(shades - 1, int(max(0.0, work[i]) * top + 0.5)))
-      miss = work[i] - q.float / top
-      right = s.right[i]
-      below = s.below[i]
-    dst[i] = q.uint8
-    template give(cell: int; share: float) =
-      if cell != Off: work[cell] += miss * share
-    case how
-    of Floyd:
-      give right, 7/16
-      give s.left.beside(below), 3/16
-      give below, 5/16
-      give s.right.beside(below), 1/16
-    of Atkinson:
-      give right, 1/8
-      give s.right.beside(right), 1/8
-      give s.left.beside(below), 1/8
-      give below, 1/8
-      give s.right.beside(below), 1/8
-      give s.below.beside(below), 1/8
-    else:                                        # String: straight along
-      give right, 1.0
-
-func dither*(src: Light; dst: var Frame; shades: int; how: Dither; s: Shape;
-             debt: var Debt; d: var Dice) =
-  let top = float(shades - 1)
-  template cut(v: float): uint8 = min(shades - 1, int(v)).uint8
+template ditherBy*(light: var Light; dst: var Frame; shades: int; how: Dither;
+                   debt: var Debt; d: var Dice; leftOf, rightOf, belowOf, xOf, yOf: untyped) =
+  ## `light` is used up. The last five say how cells are arranged, given a cell.
+  let top = Real(shades - 1)
+  template cut(v: Real): uint8 = min(shades - 1, int(v)).uint8
   case how
-  of Floyd, Atkinson, String: src.diffuse(dst, shades, how, s)
+  of Floyd, Atkinson, String:
+    # Hand each cell's rounding error to neighbours that haven't been done yet.
+    for i in 0 ..< light.len:
+      let
+        q = max(0, min(shades - 1, int(max(Real(0), light[i]) * top + 0.5)))
+        miss = light[i] - Real(q) / top
+        right = rightOf(i)
+        below = belowOf(i)
+      dst[i] = q.uint8
+      template give(cell: int; share: Real) =
+        let to = cell
+        if to != Off: light[to] += miss * share
+      if how == String: give right, 1.0
+      else:
+        let
+          (behind, ahead) = if below == Off: (Off, Off) else: (leftOf(below), rightOf(below))
+        if how == Floyd:
+          give right, 7/16
+          give behind, 3/16
+          give below, 5/16
+          give ahead, 1/16
+        else:
+          give right, 1/8
+          give (if right == Off: Off else: rightOf(right)), 1/8
+          give behind, 1/8
+          give below, 1/8
+          give ahead, 1/8
+          give (if below == Off: Off else: belowOf(below)), 1/8
   # None cuts brightness into equal bins. The rest round between shades, with
   # a threshold that varies, so they span one fewer.
   of None:
-    for i, u in src: dst[i] = cut(u * shades.float)
+    for i, u in light: dst[i] = cut(u * Real(shades))
   of Bayer:
-    for i, u in src: dst[i] = cut(u * top + bayer(s.x[i], s.y[i]))
+    for i, u in light: dst[i] = cut(u * top + bayer(xOf(i), yOf(i)))
   of Golden:
-    for i, u in src: dst[i] = cut(u * top + golden(i))
+    for i, u in light: dst[i] = cut(u * top + golden(i))
   of Noise:
-    for i, u in src: dst[i] = cut(u * top + d.roll)
+    for i, u in light: dst[i] = cut(u * top + d.roll)
   of Time:                                       # the error waits for the next frame
-    if debt.len != src.len:
-      debt = newSeq[float](src.len)              # start out of step, or all blink as one
-      for i in 0 ..< src.len: debt[i] = (golden(i) - 0.5) / top
-    for i, u in src:
+    if debt.len != light.len:
+      debt = newSeq[Real](light.len)             # start out of step, or all blink as one
+      for i in 0 ..< light.len: debt[i] = (golden(i) - 0.5) / top
+    for i, u in light:
       let want = u + debt[i]
-      dst[i] = cut(max(0.0, want * top + 0.5))
-      debt[i] = max(-1.0, min(1.0, want - dst[i].float / top))
+      dst[i] = cut(max(Real(0), want * top + 0.5))
+      debt[i] = max(Real(-1), min(Real(1), want - Real(dst[i]) / top))
+
+func dither*(src: Light; dst: var Frame; shades: int; how: Dither; s: Shape;
+             debt: var Debt; d: var Dice) =
+  var work = src
+  template leftOf(i: int): int = s.left[i]
+  template rightOf(i: int): int = s.right[i]
+  template belowOf(i: int): int = s.below[i]
+  template xOf(i: int): int = s.x[i]
+  template yOf(i: int): int = s.y[i]
+  ditherBy(work, dst, shades, how, debt, d, leftOf, rightOf, belowOf, xOf, yOf)

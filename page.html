@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Watching and dreaming</title>
+<title>Dreambox @BUILD@</title>
 <meta name="claude:search" content="A generative video toy on a simulated LED panel. It watches a video of fire, a sea, or a clip you choose, counts how each pixel behaves given its neighbours, then keeps generating its own endless version from weighted dice. A slider runs from watching to dreaming, with generated colour palettes and controls for resolution, shades and Bayer, noise, Floyd-Steinberg or Atkinson dithering. It can also run on a spiral string of lights round a Christmas tree. A stochastic cellular automaton that learns dynamic textures.">
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -38,6 +38,7 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <body>
 <main>
 <h1>Watching and dreaming</h1>
+<p id="build" class="soft">Dreambox page, @BUILD@</p>
 <div class="stick"><div class="panel" id="panel"><canvas id="out" width="64" height="40" role="img" aria-label="Simulated LED panel"></canvas></div></div>
 <div class="knob">
 <div class="ends"><label for="mix">Watching</label><span>Dreaming</span></div>
@@ -45,7 +46,7 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 </div>
 <div class="row">
 <button id="fire" aria-pressed="true">Fire</button><button id="sea" aria-pressed="false">Sea</button>
-<label class="file" id="fileL">Your video<input type="file" id="file" accept="video/*"></label>
+<label class="file" id="fileL">Your video<input type="file" id="file" accept="video/*,image/gif"></label>
 </div>
 <div id="savedBox" hidden><p class="lab">Loops on the tree</p><div class="row" id="saved"></div></div>
 <div id="clip" hidden><div class="row"><button id="faithful" aria-pressed="true">Real colours</button><button id="negative" aria-pressed="false">Negative</button></div><p class="soft">With the slider at Watching, your clip simply plays. Negative lights the dark parts, which helps a dark figure against a bright sky.</p></div>
@@ -95,6 +96,11 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <p class="soft">Broadcasting stops when this page is in the background, and carries on when you come back. Have it open in one place at a time.</p>
 </div>
 <p id="nobridge" class="soft">This copy can't reach your lights, because a secure web page isn't allowed to talk to a plain device at home. Put dreambox.htm on the WLED controller itself: open its address followed by /edit, upload the file, then open its address followed by /dreambox.htm.</p>
+<h2>Put your videos on the tree</h2>
+<p>Pick a few videos or GIFs. Each one is shrunk, learned from and stored, laid on the tree the way your sliders are now, so the tree can play it and dream from it with this page closed. That takes as long as each clip lasts, up to a minute: keep the page open until it's done.</p>
+<div class="row"><label class="file">Choose videos<input type="file" id="many" accept="video/*,image/gif" multiple></label></div>
+<p id="jobSay" class="soft" aria-live="polite"></p>
+<p id="noDream" class="soft" hidden>This WLED can play them, but it has no slider for dreaming. That needs the Dreambox version.</p>
 <h2>Record a loop</h2>
 <p>Records what's on the panel into a small file that WLED 16 can play by itself, with no new firmware. A video is recorded once through, from the start. A loop on the tree always plays the same. To change it, open it again here, move the slider, and record a new one.</p>
 <div><label class="lab" for="longest"><span>At most</span><span id="longestV">20 seconds</span></label><input type="range" id="longest" min="5" max="60" step="5" value="20"></div>
@@ -123,6 +129,7 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <div id="solo" hidden>
 <p class="fx">Effect: Dreambox</p>
 <div><label class="lab" for="soloSpeed"><span>Speed</span></label><input type="range" id="soloSpeed" min="0" max="255" value="128"></div>
+<div><label class="lab" for="soloMix"><span>Watching to dreaming</span></label><input type="range" id="soloMix" min="0" max="255" value="0"></div>
 <div><label class="lab" for="soloDream"><span>Dream</span><span id="soloNames"></span></label><input type="range" id="soloDream" min="0" max="255" value="0"></div>
 <p id="soloSay" class="soft"></p>
 </div>

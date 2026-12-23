@@ -4,7 +4,7 @@
 ## A seed keeps the rows seen most often, six bytes each, sorted so they can
 ## be found by halving. It can dream but not learn. The format, and the
 ## dreaming, are in player.nim.
-import dreambox, player
+import dreambox, dither, gif, player
 
 func squeeze*(box: Box; budget: int): seq[uint8] =
   ## The best seed of at most `budget` bytes.
@@ -54,21 +54,37 @@ func squeeze*(box: Box; budget: int): seq[uint8] =
     bytes.add uint8(share shr 8)
   bytes & rows
 
-func pack*(seed: seq[uint8]; shape: Shape; colours: array[MaxLevels, array[3, uint8]];
-           reversed: bool; fps: int): seq[uint8] =
-  ## A whole dream in one file. `reversed` when the first light is the last cell.
+type Look* = object
+  ## Everything about how a dream is shown.
+  colours*: array[MaxLevels, array[3, uint8]]
+  bright*: array[MaxLevels, float]                 # of each level, for dithering
+  shades*: int                                     # 0 = no dithering
+  dither*: Dither
+  fps*: int
+  clump*: int                                      # lights to a cell
+  reversed*: bool                                  # the first light is the last cell
+  levelOf*: array[LoopInks, int]                   # for each colour of the clip
+  clipSize*: int                                   # in bytes, 0 = there's no clip
+
+func pack*(seed: seq[uint8]; shape: Shape; look: Look): seq[uint8] =
+  ## A whole dream in one file.
   template word(v: int) =
     result.add uint8(v and 255)
     result.add uint8(v shr 8 and 255)
-  result = @[68'u8, 82, 77, 66, 1, seed[4], uint8(ord(reversed)), uint8(fps)]
+  result = @[68'u8, 82, 77, 66, 2, seed[4], uint8(ord(look.reversed)), uint8(look.fps)]
   word shape.len
-  for c in colours:
-    for v in c: result.add v
+  result.add [uint8(max(1, look.clump)), uint8(ord(look.dither)), uint8(look.shades), 0, 0, 0]
+  for c in look.colours: result.add c
   result.add 0
+  for v in look.bright: word int(max(0.0, min(1.0, v)) * 65535 + 0.5)
+  for v in look.levelOf: result.add uint8(v)
+  word look.clipSize
+  word look.clipSize shr 16
   for i in 0 ..< shape.len:
     word(if shape.above[i] == Off: 0xFFFF else: shape.above[i])
     word(if shape.below[i] == Off: 0xFFFF else: shape.below[i])
     # The player takes left and right to be the lights before and after.
     result.add uint8(shape.zone[i] + (if shape.left[i] == Off: 16 else: 0) +
                      (if shape.right[i] == Off: 32 else: 0))
+    result.add uint8((shape.x[i] and 7) + 8 * (shape.y[i] and 7))
   result.add seed
