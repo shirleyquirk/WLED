@@ -746,8 +746,9 @@ proc tell() =
 
 proc glide() =
   var timer: Timer
+  let since = source
   proc nudge() =
-    if touched or warming or dreaming() >= 100: stop(timer)
+    if source != since or touched or warming or dreaming() >= 100: stop(timer)
     elif running: mixE.value = cstring($(dreaming() + 2))
   timer = every(nudge, 50)
 
@@ -979,6 +980,7 @@ proc measure() =
       for i in 0 ..< count: spots[at + i].on = i >= a and i < count - b and measured[at + i].radius > 0
       at += count
     fir = initLay(spots, Strings, clump, measuredBroad)
+    if fir.cells.len == 0: fir = initLay(measured, Strings, clump, measuredBroad)     # not every last one
   else: fir = initLay(model.spots(($$"base").checked), Strings, clump, model.width / 2 / TreeHeight)
   dots = @[]
   for spot in fir.spots:
