@@ -1,0 +1,64 @@
+name: Dreambox firmware
+
+# WLED 16.0.1 plus one effect, for a classic ESP32. Same settings, partitions
+# and release name as the official ESP32 build, so it updates over it and back.
+
+on:
+  push:
+    branches: [dreambox-16]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Test the dream engine, as 32-bit code
+        working-directory: usermods/dreambox/test
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy g++-multilib
+          g++ -m32 -msse2 -mfpmath=sse -std=c++11 -O2 -w -fsanitize=address,undefined -ffp-contract=off -I../nim test.cpp ../nim/*.cpp -o test
+          for dream in tree panel; do gunzip -k $dream.*.gz && ./test $dream.drm $dream.frames; done
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install Node.js packages
+        run: npm ci
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install PlatformIO
+        run: pip install -r requirements.txt
+
+      - name: Build the firmware
+        run: |
+          printf '[platformio]\ndefault_envs = dreambox\n[env:dreambox]\nextends = env:esp32dev\ncustom_usermods = audioreactive dreambox\n' > platformio_override.ini
+          pio run -e dreambox
+
+      - name: Compare it with the official firmware
+        run: |
+          mkdir zip
+          cp .pio/build/dreambox/firmware.bin zip/WLED_16.0.1_ESP32_dreambox.bin
+          curl -sSfL -o zip/WLED_16.0.1_ESP32_official.bin https://github.com/wled/WLED/releases/download/v16.0.1/WLED_16.0.1_ESP32.bin
+          python3 usermods/dreambox/test/compare.py zip/WLED_16.0.1_ESP32_dreambox.bin zip/WLED_16.0.1_ESP32_official.bin
+          sha256sum zip/*
+
+      - name: Keep the firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: WLED_16.0.1_ESP32_dreambox
+          path: zip/

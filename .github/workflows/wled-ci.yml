@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - '*'
+      - '!dreambox-16'    # has its own, much shorter build
   pull_request:
 
 jobs:
