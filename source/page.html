@@ -16,6 +16,7 @@ html{scroll-padding-top:calc(50vh + 20px)}h1{font-size:32px;line-height:1.05;fon
 .stick{position:sticky;top:0;z-index:2;background:var(--bg);margin:0 -16px;padding:8px 16px}
 .panel{position:relative;max-width:calc(50vh*1.6);margin:0 auto;background:#000;border:8px solid var(--deep);border-radius:6px;touch-action:manipulation;cursor:crosshair}
 canvas{display:block;width:100%;aspect-ratio:64/40;image-rendering:pixelated}
+#vid,.reading{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}.panel canvas{position:relative;background:#000}.ask #vid,.reading{z-index:2}
 .panel::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 50% 50%,transparent 42%,#000 68%) 0 0/calc(100%/var(--w,64)) calc(100%/var(--h,40))}.panel.bare::after{display:none}
 .knob{margin:18px 0 6px}.ends{display:flex;justify-content:space-between;font-weight:600}
 input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--hot)}
@@ -37,10 +38,11 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 </style>
 </head>
 <body>
+<script>addEventListener('error', e => {if (e.message) window.trouble = 'trouble: ' + e.message + ' at ' + e.lineno + ':' + e.colno})</script>
 <main>
 <h1>Watching and dreaming</h1>
 <p id="build" class="soft">Dreambox page, @BUILD@</p>
-<div class="stick"><div class="panel" id="panel"><canvas id="out" width="64" height="40" role="img" aria-label="Simulated LED panel"></canvas></div></div>
+<div class="stick"><div class="panel" id="panel"><video id="vid" muted loop playsinline preload="auto"></video><canvas id="out" width="64" height="40" role="img" aria-label="Simulated LED panel"></canvas></div></div>
 <div class="knob">
 <div class="ends"><label for="mix">Watching</label><span>Dreaming</span></div>
 <input type="range" id="mix" min="0" max="100" value="0" aria-label="From watching to dreaming">
@@ -51,6 +53,7 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 </div>
 <div id="savedBox" hidden><p class="lab">Loops on the tree</p><div class="row" id="saved"></div></div>
 <div id="clip" hidden><div class="row"><button id="faithful" aria-pressed="true">Real colours</button><button id="negative" aria-pressed="false">Negative</button></div><p class="soft">With the slider at Watching, your clip simply plays. Negative lights the dark parts, which helps a dark figure against a bright sky.</p></div>
+<div id="keepBox" hidden><div class="row"><button id="keepOn">Keep this going without the phone</button></div><p id="keepSay" class="soft" aria-live="polite">Records 40 seconds of this, or your clip once through, and leaves the tree repeating it. Works on any WLED 16.</p></div>
 <div class="row"><button id="play">Pause</button><button id="noise">Start from static</button></div>
 <div class="in"><canvas id="src" width="64" height="40" role="img" aria-label="The incoming video"></canvas><p id="say" aria-live="off"></p></div>
 <h2>Palette</h2>
@@ -177,7 +180,6 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <p>It also knows roughly which part of the panel each pixel is in. Tap the panel to throw in some light and see how it takes it.</p>
 <p class="soft">Fire and Sea are synthetic. Your own clip stays in this browser and isn't uploaded. Steady shots of one texture work best: flames, water, smoke, leaves. Let it watch for half a minute before you pull the cable.</p>
 </main>
-<video id="vid" muted loop playsinline style="position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none"></video>
 <!-- Compiled from Nim: web.nim, on top of dreambox.nim, dither.nim, tree.nim, palette.nim, temper.nim, seed.nim and scenes.nim. Edit those, not this. -->
 <script>
 @SCRIPT@
