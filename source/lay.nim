@@ -148,24 +148,64 @@ func sample(pic: Picture; u, v: float): float =
   (pic[x0, y0] * (1 - fx) + pic[x1, y0] * fx) * (1 - fy) +
     (pic[x0, y1] * (1 - fx) + pic[x1, y1] * fx) * fy
 
+func place(lay: Lay; spot: Spot; m: Mapping; w, h: float): (float, float) =
+  ## Where in a picture of this size a light looks, 0..1 across and down. From
+  ## above, the tip is the middle of the picture and the front of the tree is its
+  ## bottom edge. Wrapped, the picture appears once on the front and mirrored on
+  ## the back, so there is no seam.
+  let angle = 2 * PI * (spot.turn + m.spun)
+  if m.above:
+    let
+      far = pow(max(spot.radius, 1e-3), 1 - m.open) * pow(max(spot.down, 1e-4), 0.4 * m.open) / 2 / m.zoom
+      side = min(w, h)                               # keep circles round
+      x = far * sin(angle) * side / w
+      y = far * cos(angle) * side / h
+    (0.5 + x - m.right, 0.5 + y - m.down)
+  else: (0.5 + arcsin(sin(angle)) / PI / m.zoom - m.right, 0.5 + (spot.down - 0.5) / m.zoom - m.down)
+
 func cover*(lay: Lay; pic: Picture; m: Mapping; dst: var Light) =
-  ## From above, the tip is the middle of the picture and the front of the tree
-  ## is its bottom edge. Wrapped, the picture appears once on the front and
-  ## mirrored on the back, so there is no seam.
+  ## Each cell's brightness, from a picture.
   for i, spot in lay.cells:
-    let angle = 2 * PI * (spot.turn + m.spun)
     if m.above:
-      let
-        far = pow(max(spot.radius, 1e-3), 1 - m.open) * pow(max(spot.down, 1e-4), 0.4 * m.open) / 2 / m.zoom
-        side = min(pic.w, pic.h).float               # keep circles round
-        x = far * sin(angle) * side / pic.w.float
-        y = far * cos(angle) * side / pic.h.float
-      dst[i] = pic.sample(0.5 + x - m.right, 0.5 + y - m.down)
+      let (x, y) = lay.place(spot, m, pic.w.float, pic.h.float)
+      dst[i] = pic.sample(x, y)
     else:
-      let x = 0.5 + arcsin(sin(angle)) / PI / m.zoom - m.right
       # Turns are far apart, so each light stands for the height around it.
       var sum = 0.0
       for step in -2 .. 2:
-        let y = clamp(spot.down + step.float / 5 / max(1.0, lay.turns), 0.0, 1.0)
-        sum += pic.sample(x, 0.5 + (y - 0.5) / m.zoom - m.down)
+        var part = spot
+        part.down = clamp(spot.down + step.float / 5 / max(1.0, lay.turns), 0.0, 1.0)
+        let (x, y) = lay.place(part, m, pic.w.float, pic.h.float)
+        sum += pic.sample(x, y)
       dst[i] = sum / 5
+
+type Sight* = object
+  ## What one light sees of a grid of soft dots: the four around it.
+  dot*: array[4, int]             # or Off, all four, for a dark light
+  share*: array[4, float]         # adding up to 1
+
+func sights*(lay: Lay; m: Mapping; w, h: int; soft: float): seq[Sight] =
+  ## For dreaming on a square grid and then laying that on the tree. `soft` is
+  ## how much of the way from one dot to the next is spent fading: 1 = all of it.
+  func between(at: float; most: int): (int, int, float) =
+    let
+      x = clamp(fold(at) * most.float - 0.5, 0.0, most.float - 1)
+      first = int(x)
+    (first, min(most - 1, first + 1), clamp((x - first.float - 0.5) / max(soft, 0.02) + 0.5, 0.0, 1.0))
+  for spot in lay.spots:
+    if not spot.on:
+      result.add Sight(dot: [Off, Off, Off, Off])
+      continue
+    let
+      (u, v) = lay.place(spot, m, w.float, h.float)
+      (x0, x1, fx) = between(u, w)
+      (y0, y1, fy) = between(v, h)
+    result.add Sight(dot: [y0 * w + x0, y0 * w + x1, y1 * w + x0, y1 * w + x1],
+                    share: [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy])
+
+func nearest*(l: Sight): int =
+  ## For a player that can't blend.
+  var best = 0
+  for k in 1 .. 3:
+    if l.share[k] > l.share[best]: best = k
+  l.dot[best]

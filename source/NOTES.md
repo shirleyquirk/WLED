@@ -66,9 +66,10 @@ lights is caught. That's what the sliders are for.
   answer gave 5 frames a second at 80 ms an answer; three pieces on their way at
   once gives 15. `test/page/test_send.py` measures it. The page shows the delay
   when it's long. WLED lets its Wi-Fi sleep unless told not to, which adds some.
-- Changing how the picture is laid on the tree makes it watch again. That used to
-  halve the frame rate on a slow phone until it was done, which looked like the
-  layout's fault. Learning now takes only the time that drawing leaves.
+- **Drawing the preview cost more than dreaming.** 900 circles through the canvas,
+  twice, took a slow processor from 25 frames a second to 13-19. Now each light's
+  pixels are worked out once and printed, and the small picture is drawn every
+  third time, if it's on the screen. `test/page/speed.py` measures every path.
 - A page served by the controller is http, so it can't use the camera, or decode
   GIFs with `ImageDecoder`. Hence filming with the camera app, and `giffile.nim`.
 
@@ -85,6 +86,19 @@ buttons to `test/page/test_pairs.py`.
   size after, because WLED says yes to a file before it has tried to store it.
 - Opening a file takes time, so `footage.open` ignores one that a later pick has
   overtaken.
+
+## Pixels on a tree
+
+Two ways. A *run of lights* acts as one pixel, with its neighbours worked out from
+where they are. *Soft dots* are a square grid, dreamt and dithered like a flat panel,
+and each light blends the four dots nearest it. The grid is simpler and looks
+better: neighbours are certain, nothing steps, and laying the picture differently
+or turning it doesn't make it forget. A loop opened again has a colour for each
+light and no picture, so it still uses runs.
+
+On the controller, a grid saves the 8 bytes a cell of neighbours, and needs 4 bytes
+a light (where it looks, in 1/256ths of a dot) and four multiplies a colour. The file
+format has no room for that yet, so for now each light takes its nearest dot there.
 
 ## Nim 1.6
 
@@ -106,3 +120,4 @@ buttons to `test/page/test_pairs.py`.
 - [ ] Flash the Dreambox firmware. It passes its tests and has never run on a real
       board.
 - [ ] See what "Disable WiFi sleep" does for the frame rate on the tree.
+- [ ] Soft dots in the Dreambox firmware: a new file format, and blending in `stage.nim`.

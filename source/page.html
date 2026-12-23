@@ -168,14 +168,17 @@ fieldset{border:0;padding:0;margin:14px 0}legend,.lab{font-weight:600;padding:0;
 <p id="size" class="soft">Dreaming from the full 9 MB.</p>
 <p class="soft">Squeezed keeps only the rows it saw most often. A copy this small could live on the WLED controller itself.</p>
 <h2>Resolution and dither</h2>
+<fieldset id="dots" hidden><legend>A pixel on the tree is</legend><div class="row"><button id="soft" aria-pressed="true">A soft dot</button><button id="hard" aria-pressed="false">A run of lights</button></div></fieldset>
 <div class="two">
 <div id="clumpBox" hidden><label class="lab" for="clump"><span>Resolution</span><span id="clumpV"></span></label><input type="range" id="clump" min="0" max="10" value="10"></div>
+<div id="gridBox" hidden><label class="lab" for="grid"><span>Dots across</span><span id="gridV"></span></label><input type="range" id="grid" min="8" max="48" step="4" value="32"></div>
+<div id="blurBox" hidden><label class="lab" for="blur"><span>Softness</span><span id="blurV"></span></label><input type="range" id="blur" min="0" max="100" value="100"></div>
 <div id="resBox"><label class="lab" for="res"><span>Resolution</span><span id="resV">64 × 40</span></label><input type="range" id="res" min="24" max="128" step="8" value="64"></div>
 <div><label class="lab" for="sh"><span>Shades</span><span id="shV">7</span></label><input type="range" id="sh" min="2" max="7" value="7"></div>
 </div>
 <fieldset id="how"><legend>Dither</legend><div class="row"><button value="none" aria-pressed="true">None</button><button value="bayer" aria-pressed="false">Bayer</button><button value="noise" aria-pressed="false">Noise</button><button value="floyd" aria-pressed="false">Floyd–Steinberg</button><button value="atkinson" aria-pressed="false">Atkinson</button><button value="golden" aria-pressed="false">Golden ratio</button><button value="string" aria-pressed="false">Along the string</button><button value="time" aria-pressed="false">Over time</button></div></fieldset>
 <fieldset id="where"><legend>Where it happens</legend><div class="row"><button value="after" aria-pressed="true">After it dreams</button><button value="before" aria-pressed="false">Before it watches</button></div></fieldset>
-<p class="soft">After: it dreams in seven shades and only the panel is dithered. Before: the video is dithered first, so the dots are all it ever sees, and it has to dream in dots. Changing the resolution makes it forget and watch again. On the tree, five lights to a pixel makes them about square.</p>
+<p class="soft">After: it dreams in seven shades and only the panel is dithered. Before: the video is dithered first, so the dots are all it ever sees, and it has to dream in dots. Changing the resolution makes it forget and watch again. Soft dots are a square grid laid on the tree, and each light blends the four dots nearest it. You can move, turn or wrap that picture without it forgetting. In a run of lights, five to a pixel makes them about square.</p>
 <h2>What it does</h2>
 <p>For every pixel, it looks at the pixel itself and its neighbours, and counts what came next. When you pull the cable, it rolls weighted dice from those counts. A thermostat nudges the dice towards the brightness it remembers, because without one the fire eats the screen and dies.</p>
 <p>It also knows roughly which part of the panel each pixel is in. Tap the panel to throw in some light and see how it takes it.</p>
