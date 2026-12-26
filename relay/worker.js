@@ -3,10 +3,10 @@
 //
 // Two settings, both hashes, so nothing kept here opens anything:
 //   CLAUDE_KEY_SHA256  of the key in Claude's connector settings
-//   RIG_KEY_SHA256     of the key in the rig's settings file
+//   RIG_KEY_SHA256     of the key in the rig
 import { DurableObject } from 'cloudflare:workers'
 
-const maxBody = 65536
+const maxBody = 8192                  // the rig has little memory
 const waitMs = 230_000                // Claude gives up on a tool after 240 s
 
 async function holds(request, wantedHash) {
@@ -49,7 +49,7 @@ export class Relay extends DurableObject {
       return new Response(null, { status: 101, webSocket: client })
     }
     const body = await request.text()
-    if (body.length > maxBody) return new Response(null, { status: 413 })
+    if (new TextEncoder().encode(body).length > maxBody) return new Response(null, { status: 413 })
     const rig = this.ctx.getWebSockets().filter(s => s.readyState === WebSocket.OPEN).at(-1)
     if (!rig) return new Response('the rig is not connected', { status: 503 })
     const n = this.next++
@@ -59,14 +59,17 @@ export class Relay extends DurableObject {
     })
     // The rig checks Claude's key again, so taking over this Worker's settings
     // isn't enough to use the rig.
-    rig.send(JSON.stringify({ n, key: request.headers.get('Authorization').slice(7), body }))
+    // Both ways, a message is one line of JSON and then the body as it is.
+    rig.send(JSON.stringify({ n, key: request.headers.get('Authorization').slice(7) }) + '\n' + body)
     const { status, body: text } = await answer
     this.waiting.delete(n)
     return new Response(text || null, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
   }
 
   webSocketMessage(socket, text) {
-    const { n, status, body } = JSON.parse(text)
+    const cut = text.indexOf('\n')
+    const { n, status } = JSON.parse(text.slice(0, cut))
+    const body = text.slice(cut + 1)
     this.waiting.get(n)?.({ status, body })
   }
 

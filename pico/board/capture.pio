@@ -1,0 +1,27 @@
+; Times one LED data line. Each word pushed is one pulse: how long the line was
+; high (top 10 bits) and then low (22 bits), counting down from all ones, one
+; count for every two cycles. Starts at the first quiet spot, so a capture never
+; begins in the middle of a frame.
+.program capture
+.fifo rx
+.in 32 left auto 32
+quiet:
+    set y, 31
+still:
+    jmp pin quiet      [15]     ; 32 * 32 cycles low: 8 us at 125 MHz
+    jmp y-- still      [15]
+    wait 1 pin 0       [2]      ; as late as the loop below is for other pulses
+.wrap_target
+    mov x, ~null
+    mov y, ~null
+high:
+    jmp pin up
+low:
+    jmp pin done
+    jmp y-- low
+public done:
+    in x, 10
+    in y, 22
+.wrap
+up:
+    jmp x-- high
