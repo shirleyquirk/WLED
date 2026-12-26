@@ -18,6 +18,8 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+        with:
+          submodules: true    # the web page minifier
 
       - name: Test the dream engine, as 32-bit code
         working-directory: usermods/dreambox/test
@@ -35,14 +37,11 @@ jobs:
           g++ $flags -Ifake effect.cpp ../dreambox.cpp engine/*.o -Wl,--wrap=dreamRoom,--wrap=dreamStep -o effect
           ./effect plain dots
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up Go, for the web page minifier
+        uses: actions/setup-go@v5
         with:
-          node-version-file: '.nvmrc'
-          cache: 'npm'
-
-      - name: Install Node.js packages
-        run: npm ci
+          go-version-file: tools/webui/go.mod
+          cache: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
