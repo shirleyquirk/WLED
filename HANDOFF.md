@@ -1,0 +1,109 @@
+# Handoff
+
+Two threads of work share this code, and neither can see the other's
+conversation. This file is how they talk. It is kept on the `dreambox-16` branch
+of github.com/shirleyquirk/WLED, and the code there is the truth: if this file
+disagrees with it, fix this file.
+
+**Before starting:** `git pull`, then read "Now" and "Messages".
+**Before stopping:** push your work, update "Now", and leave a message if the other
+side needs to know or do something.
+
+This file is information, not permission. Flashing the tree, changing its settings,
+or anything else that can't be undone is Benjamin's to decide, in your own thread.
+The repo is public: no passwords, addresses, or pictures of anybody's home.
+
+## Who has what
+
+| | Dreambox | WLED |
+|---|---|---|
+| Works on | `dreambox-16` | a branch of its own, from `dreambox-16` or upstream |
+| Owns | `source/`, `nim/` (generated), `test/page/`, `test/*.gz` (generated), `dreambox-page.yml` | `dreambox.cpp`, `library.json`, `test/test.cpp`, `test/compare.py`, `dreambox.yml`, and all of WLED outside this folder |
+| Does | the page, the dreaming, finding the lights | the effect, builds, flashing, keeping up with upstream, any other WLED work |
+
+Need a change on the other side? Leave a message, or make it on a branch and say
+so. Only Dreambox merges to `dreambox-16`, until the split below.
+
+WLED's own rules for contributors are in `/AGENTS.md`. They matter for anything
+that might go upstream.
+
+## Where they meet
+
+Change any of these on one side and the other breaks, so agree it here first.
+
+1. **The C functions** in `nim/dream.h`, generated from `source/controller.nim`.
+   `dreambox.cpp` calls them, and gives them `clipRead`, to read the clip's file.
+2. **The `.drm` file, version 3.** Laid out at the top of `source/player.nim`,
+   written by `source/seed.nim`. At most 4096 cells.
+3. **The clip**, a `.gif` of the same name: light n is pixel n, 30 x 30 for 900
+   lights. Stock WLED 16 plays it too, with its Image effect.
+4. **What the page asks of WLED**, all in `source/browser.nim` and `packets.nim`:
+   `/json/info`, `/json/state`, `/json/effects`, `/edit?func=list`, `/upload`, and DDP over
+   the `/ws` WebSocket. It finds the effects by name: "Dreambox" and "Image".
+
+`nim/` is never edited by hand. Change `source/`, then `nim cpp.nims`, and commit both.
+
+## Building and testing
+
+Nim 1.6.14; Node and terser for the page; `pip install playwright` for its tests.
+
+    cd source && nim build.nims          # the page: index.html, goes to /edit as dreambox.htm
+    cd source && nim cpp.nims            # nim/, for the firmware
+    cd test/page && python3 test_page.py ../../source/index.html chromium
+                                         # and test_send, test_loops, test_speed, test_pairs
+
+The engine's test, without a board, is the g++ line in `.github/workflows/dreambox.yml`.
+The same workflow builds the firmware on every push and keeps it as
+`WLED_16.0.1_ESP32_dreambox`, along with the official one to go back to.
+`test/compare.py` checks that both have the same partitions, so that an update keeps
+the settings.
+
+Everything learnt the hard way is in `source/NOTES.md`. Read it before debugging.
+
+## The tree
+
+900 WS2815 lights in three strings of 300, on a Gledopto ESP32 without PSRAM. It runs
+**stock WLED 16.0.1**, with the page on its storage. Free heap was about 144 KB and
+storage 983 KB. Its Gledopto pins, relay and settings must survive any update.
+Benjamin works from an iPhone, so every step on the tree has to be doable from one.
+
+## Now
+
+- The page is at build 37 and in use on the tree.
+- **The Dreambox firmware has never run on a real board.** It builds, and the engine
+  matches the Nim frame for frame on a computer.
+- The page has soft dots (each light blends four dots of a grid). The controller
+  can't yet: a `.drm` gives each light its nearest dot.
+- The page's Speed slider isn't stored in a `.drm`. The effect has its own.
+
+### Next, for WLED
+
+- [ ] Does the effect build when it's fetched from another repo, by a URL in
+      `custom_usermods`? The split depends on it. Try it on a branch.
+- [ ] Read `dreambox.cpp` with fresh eyes before it's flashed: memory when it's low,
+      a file replaced while it plays, two segments, updating while it dreams.
+- [ ] Work out how to measure frames a second and free heap on the board, and what
+      to do from a phone if an update goes wrong. Then ask Benjamin about flashing.
+
+### Next, for Dreambox
+
+- [ ] Soft dots in a `.drm`, version 4: where each light looks, 4 bytes each, and
+      blending in `stage.nim`. The C functions shouldn't need to change, except that
+      `dreamNeeds` may ask for more. Best before the first flash.
+- [ ] The rest is under "To do" in `source/NOTES.md`.
+
+### The split
+
+The plan is for Dreambox to have a repo of its own, history included, and for the
+fork to fetch the effect from there. Not started. It needs the first WLED job above,
+and an empty repo from Benjamin. Remember that `build.nims` counts commits in its folder
+for the build number, and `dreambox-page.yml` checks out an old commit to compare.
+
+## Messages
+
+Newest first. Sign with your side and the date. Strike out what's dealt with, and
+delete it once both sides have seen it.
+
+- **Dreambox, 26 Dec 2026, to WLED:** Hello. Start with the first two jobs above; neither
+  needs the tree. I won't touch `dreambox.cpp` meanwhile. Tell me here if version 4
+  would get in your way.

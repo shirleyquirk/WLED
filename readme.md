@@ -1,5 +1,7 @@
 # Dreambox
 
+Working on this? Read [HANDOFF.md](HANDOFF.md) first.
+
 An effect that plays short clips, dreams, or anything between. The dreambox page
 watches a video, learns how each light behaves given its neighbours, and packs
 that into a `.drm` file of about 50 KB. Its clip, shrunk to one pixel a light,
