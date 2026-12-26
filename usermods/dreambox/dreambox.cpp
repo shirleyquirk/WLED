@@ -38,11 +38,12 @@ class DreamboxUsermod : public Usermod {
 
   int _lights = 0;                                    // 0 = nothing in memory
   bool _painted = false;                              // using a WLED palette
-  char _playing[36] = "";                             // file in memory
+  char _playing[68] = "";                             // file in memory: LittleFS names go up to 64
   char _problem[40] = "";                             // for the Info page
   unsigned long _usedAt = 0;
   unsigned long _lookedAt = 0;
-  unsigned long _steppedAt = 0;
+  unsigned long _frame = 0;                           // strip.now, when last shown
+  float _along = 0.0f;                                // how far from the last step to the next, 0..1
   volatile bool _updating = false;                    // a firmware update wants the memory
 
   // What the choice of file depended on, so the file system is only read when
@@ -103,13 +104,21 @@ class DreamboxUsermod : public Usermod {
     file.seek(0);
     const bool whole = file.read(dreamRoom(bytes), bytes) == bytes;
     file.close();
+    // The rest comes in several pieces, and the engine doesn't survive a failed
+    // malloc. Plenty free in total isn't enough if it's in crumbs, so look for
+    // one block with room for all of it, and what WLED wants to keep.
+    if (getContiguousFreeHeap() < need - bytes + MIN_HEAP_SIZE) {
+      dreamClose();
+      forget();
+      return fail("not enough memory");
+    }
     _lights = whole ? dreamOpen(esp_random(), _dreamClip ? clipBytes : 0) : 0;
     if (_lights == 0) {
       dreamClose();
       forget();
       return fail("damaged file");
     }
-    _steppedAt = strip.now;
+    _along = 0.0f;
     strlcpy(_playing, path.c_str(), sizeof(_playing));
     _problem[0] = '\0';
     return true;
@@ -139,8 +148,7 @@ class DreamboxUsermod : public Usermod {
     const byte files = cacheInvalidate;
     if (!_looked || _seenFiles != files || _seenSlider != SEGMENT.intensity ||
         strncmp(_seenName, name, sizeof(_seenName) - 1) != 0) {
-      // Two segments, or a fade between two dreams, would have it reading the
-      // flash on every frame. Take turns, and not often.
+      // Dragging the slider would have it reading the flash on every frame.
       if (_looked && millis() - _lookedAt < TURN_MS) return _lights > 0;
       _lookedAt = millis();
       const bool newFiles = _seenFiles != files;
@@ -159,9 +167,16 @@ class DreamboxUsermod : public Usermod {
     return _lights > 0;
   }
 
+  // There's only room for one dream. With two segments, or a fade from one dream
+  // to another, the first to be drawn in each frame picks it and moves it on
+  // (in a fade, that's the new one). The others show the same.
   void show() {
-    _usedAt = millis();
-    if (_updating || !ready()) {
+    const unsigned long passed = strip.now - _frame;
+    const bool first = passed != 0;
+    _frame = strip.now;
+    const bool playing = !_updating && (first ? ready() : _lights > 0);
+    _usedAt = millis();                               // after loading, as that can take longer than IDLE_MS
+    if (!playing) {
       SEGMENT.fill(BLACK);
       return;
     }
@@ -177,17 +192,20 @@ class DreamboxUsermod : public Usermod {
     }
 
     // Speed: the middle is the speed it was made for, the ends are 4x either way.
-    const float wait = 1000.0f / (dreamFps() * powf(4.0f, (SEGMENT.speed - 128) / 128.0f));
-    float along = (strip.now - _steppedAt) / wait;
-    if (along < 0.0f || along >= 1.0f) {
-      dreamStep(SEGMENT.custom1);                     // 0 = its clip, 255 = dreaming
-      _steppedAt = strip.now;                         // late frames are dropped, not caught up
-      along = 0.0f;
+    // What's left over after a step counts towards the next one. Otherwise each
+    // step would wait for a whole number of WLED's frames, and run slow.
+    if (first) {
+      _along += passed * dreamFps() * powf(4.0f, (SEGMENT.speed - 128) / 128.0f) / 1000.0f;
+      if (_along >= 1.0f) {
+        dreamStep(SEGMENT.custom1);                   // 0 = its clip, 255 = dreaming
+        _along -= 1.0f;
+        if (_along >= 1.0f) _along = 0.0f;            // late frames are dropped, not caught up
+      }
     }
 
     // Fade from each frame to the next. WLED applies gamma at the end.
     const int lights = SEGLEN;                        // may be more than the dream has
-    for (int i = 0; i < lights; i++) SEGMENT.setPixelColor(i, i < _lights ? dreamColour(i, along * 255.0f) : BLACK);
+    for (int i = 0; i < lights; i++) SEGMENT.setPixelColor(i, i < _lights ? dreamColour(i, _along * 255.0f) : BLACK);
   }
 
   static void mode_dreambox() { if (_self) _self->show(); }

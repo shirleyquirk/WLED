@@ -5,6 +5,7 @@ on:
     branches:
       - '*'
       - '!dreambox-16'    # has its own, much shorter build
+      - '!wled-effect-*'  # the same
   pull_request:
 
 jobs:
