@@ -76,3 +76,62 @@ jobs:
         with:
           name: WLED_16.0.1_ESP32_dreambox
           path: zip/
+
+  # Stock WLED to ours and back, on an emulated controller: see tools/emulator/roundtrip.py
+  roundtrip:
+    name: Stock to ours and back, settings kept
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out ours
+        uses: actions/checkout@v4
+        with:
+          path: ours
+          submodules: true    # the web page minifier
+
+      - name: Check out stock WLED 16.0.1
+        uses: actions/checkout@v4
+        with:
+          repository: wled/WLED
+          ref: 29b389df1c1aaec6ff53aea742d17063b985906c    # v16.0.1
+          path: stock
+
+      - name: Get the firmware just built, and the official one
+        uses: actions/download-artifact@v4
+        with:
+          name: WLED_16.0.1_ESP32_dreambox
+          path: zip
+
+      - name: Set up Go, for the web page minifier
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ours/tools/webui/go.mod
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install PlatformIO
+        run: pip install -r ours/requirements.txt
+
+      - name: Get Espressif's emulator
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy libslirp0 libsdl2-2.0-0 libpixman-1-0
+          curl -sSfL -o qemu.tar.xz https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz
+          echo "fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815  qemu.tar.xz" | sha256sum -c -
+          tar xJf qemu.tar.xz
+
+      - name: Build both for the emulator
+        run: |
+          ours/tools/emulator/build.sh stock built/stock audioreactive
+          ours/tools/emulator/build.sh ours built/ours audioreactive dreambox
+
+      - name: There and back
+        run: |
+          gunzip -k ours/usermods/dreambox/test/plain.*.gz
+          QEMU=$PWD/qemu/bin/qemu-system-xtensa python3 ours/tools/emulator/roundtrip.py --stock built/stock --ours built/ours \
+            --official-bin zip/WLED_16.0.1_ESP32_official.bin --ours-bin zip/WLED_16.0.1_ESP32_dreambox.bin \
+            --file ours/usermods/dreambox/test/plain.drm --file ours/usermods/dreambox/test/plain.gif

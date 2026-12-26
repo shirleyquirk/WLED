@@ -54,6 +54,9 @@ Nim 1.6.14; Node on its own, and Go 1.26, for the page; `pip install playwright`
     cd test/page && python3 test_page.py ../../source/index.html chromium
                                          # and test_send, test_loops, test_speed, test_pairs
 
+Going from stock WLED to ours and back must never lose a setting: `tools/emulator/roundtrip.py`
+does it on an emulated controller. The last job in `dreambox.yml` shows how to run it.
+
 The engine's test, without a board, is the g++ line in `.github/workflows/dreambox.yml`.
 The same workflow builds the firmware on every push and keeps it as
 `WLED_16.0.1_ESP32_dreambox`, along with the official one to go back to.
