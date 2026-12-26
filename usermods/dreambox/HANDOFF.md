@@ -47,7 +47,7 @@ Change any of these on one side and the other breaks, so agree it here first.
 
 No npm: see `/docs/third-party-code.md`. Run `git submodule update --init` first.
 
-Nim 1.6.14; Node on its own, and Go 1.26, for the page; `pip install playwright` for its tests.
+Nim 1.6.14; Node on its own, and Go 1.26, for the page; `pip install --require-hashes -r test/page/requirements.txt` for its tests.
 
     cd source && nim build.nims          # the page: index.html, goes to /edit as dreambox.htm
     cd source && nim cpp.nims            # nim/, for the firmware

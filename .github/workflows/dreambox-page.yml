@@ -20,12 +20,12 @@ jobs:
     name: Build, and test in Chrome and WebKit
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 0      # its build number counts commits
           submodules: true    # the minifier
       - name: Set up Go, for the minifier
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version-file: tools/webui/go.mod
           cache: false
@@ -39,14 +39,14 @@ jobs:
         run: |
           git worktree add /tmp/old 0fb7fb9 && cd /tmp/old && nim build.nims
           cp index.html $GITHUB_WORKSPACE/usermods/dreambox/test/page/old.htm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: dreambox-page
           path: usermods/dreambox/test/page/*.htm
       - name: Test it
         working-directory: usermods/dreambox/test/page
         run: |
-          pip install --break-system-packages -q playwright
+          pip install --break-system-packages -q --require-hashes -r requirements.txt
           python3 -m playwright install --with-deps webkit chromium
           python3 test_send.py dreambox.htm
           python3 test_loops.py dreambox.htm
@@ -61,14 +61,14 @@ jobs:
     if: always() && contains(github.event.head_commit.message, '[iphone]')
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: dreambox-page
           path: usermods/dreambox/test/page
       - name: Start an iPhone
         run: |
-          pip3 install --break-system-packages -q selenium
+          pip3 install --break-system-packages -q --require-hashes -r usermods/dreambox/test/page/requirements-iphone.txt
           sudo safaridriver --enable
           PHONE=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone 1[5-9][^(]*\([0-9A-F-]{36}' | grep -oE '[0-9A-F-]{36}')
           xcrun simctl boot $PHONE && xcrun simctl bootstatus $PHONE -b

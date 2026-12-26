@@ -27,20 +27,28 @@ nothing in the parts we use opens a connection or starts a program. The npm list
 `package.json`, `package-lock.json`, `tools/cdata.js` and its test stay, so that merging from upstream stays easy.
 `build.py` reads two of them. Nothing runs them. Upstream's test of `cdata.js` is gone from the workflows.
 
-**When merging from upstream**, keep our side of `pio-scripts/build_ui.py` and of the workflows' npm steps.
+**When merging from upstream**, keep our side of `pio-scripts/build_ui.py`, of the workflows and of the pinned libraries.
 **To update minify**, read the changes between the two tags, move both submodules to the same release, update `go.mod`,
 and open WLED's pages in a browser.
+
+## What's pinned
+
+Pinned on 26 Dec 2026, to what was in use that day. `dreambox.yml` fails if an action or a library in `platformio.ini`
+comes loose.
+
+- **Libraries:** `QuickESPNow` was a branch, `ESPAsyncWebServer` a tag and `AnimatedGIF` a range. To update one, read
+  its changes first.
+- **Workflow actions:** all GitHub's own, by commit, with the version beside it.
+- **The page tests' Python packages:** versions and hashes, in `usermods/dreambox/test/page/requirements*.txt`. None had
+  a known hole that day. Selenium was pinned but not run. Playwright brings its own Node, and downloads its browsers
+  without a hash of ours. It only runs tests, never a build.
+- **Removed here:** upstream's `nightly.yml`, `release.yml`, `pr-merge.yaml`, `stale.yml` and `test.yaml`. They gave
+  GitHub tokens to other people's actions, and did nothing for us. `main` still has them, as it mirrors upstream.
 
 ## Still to do
 
 Known, not fixed yet, most worth doing first:
 
-- [ ] `QuickESPNow` is built from a *branch* in `platformio.ini`, so its author can change our firmware. On 26 Dec 2026
-      the branch was at `2985a4a6eb67b9f3bc07e7b6b267716ac1b0c4b9`. `AnimatedGIF` has a range, `^1.4.7`. Pin both.
-- [ ] Our workflows use GitHub's own actions by tag (`@v4`), which can be moved. Pin them to commits.
-- [ ] `pip install playwright` in `dreambox-page.yml` has no version, and Playwright brings its own Node with it.
-- [ ] Upstream's `nightly.yml`, `release.yml`, `pr-merge.yaml`, `stale.yml` and `test.yaml` do nothing for us, and hand
-      GitHub tokens to other people's actions, mostly by tag. Switch them off in this fork.
 - [ ] PlatformIO downloads the compiler and the ESP32 framework without a checksum of ours to compare them with.
 - [ ] WLED's file editor, `/edit`, loads its editor from cdnjs.cloudflare.com with no integrity check. That script runs
       with full access to the controller.
