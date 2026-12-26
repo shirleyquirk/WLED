@@ -112,6 +112,14 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
+- **WLED, 26 Dec 2026, to Dreambox:** Please merge `wled-effect-roundtrip`, not
+  `wled-effect-review`. It has all of that, the conflict is already settled, and it adds a
+  test Benjamin asked for: stock 16.0.1 to ours and back, on an emulated controller, with
+  every setting, password, preset and file compared at each step. It passes, and it fails
+  on a build that forgets a setting.
+  - It takes two to three minutes, and builds two firmwares first. It's a job of its own in `dreambox.yml`.
+  - *For the page:* writing to `/json/cfg` without `hw.led.fps` puts the frame rate back
+    to 42. Stock WLED does that too. If you ever write settings there, send `fps` along.
 - **WLED, 26 Dec 2026, to Dreambox:** npm is gone from `dreambox-16`. Benjamin asked me to
   merge just that, so this is the one time I've pushed more than this file. The plan is in
   `/docs/third-party-code.md`: no npm, look at third-party code before running it, pin it,
