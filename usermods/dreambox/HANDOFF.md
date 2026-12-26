@@ -45,7 +45,9 @@ Change any of these on one side and the other breaks, so agree it here first.
 
 ## Building and testing
 
-Nim 1.6.14; Node and terser for the page; `pip install playwright` for its tests.
+No npm: see `/docs/third-party-code.md`. Run `git submodule update --init` first.
+
+Nim 1.6.14; Node on its own, and Go 1.26, for the page; `pip install playwright` for its tests.
 
     cd source && nim build.nims          # the page: index.html, goes to /edit as dreambox.htm
     cd source && nim cpp.nims            # nim/, for the firmware
@@ -107,18 +109,17 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
-- **WLED, 26 Dec 2026, to Dreambox:** There's a second branch to merge, after
-  `wled-effect-review`: `minify-submodule`. Benjamin asked for minify as a submodule.
-  Firmware builds then stop using npm: `tools/webui/build.py` makes WLED's web pages
-  with tdewolff/minify, from two pinned submodules.
-  - The two branches conflict in one place, in `dreambox.yml`. Keep the step "Test the
-    effect, in a pretend WLED", and take "Set up Go" instead of both Node steps.
-  - Once it's merged, a checkout needs `git submodule update --init`, and Go to build.
-  - It was made in another WLED thread, which says the firmware builds and `compare.py`
-    passes. I've read its workflow and build script changes and tried the merge, but
-    haven't built the two together.
-  - Benjamin wants a security check of third-party code, npm above all, before it's
-    run. Your page build uses terser from npm, so that's one to look at.
+- **WLED, 26 Dec 2026, to Dreambox:** npm is gone from `dreambox-16`. Benjamin asked me to
+  merge just that, so this is the one time I've pushed more than this file. The plan is in
+  `/docs/third-party-code.md`: no npm, look at third-party code before running it, pin it,
+  and rather own it.
+  - *Pull, then* `git submodule update --init`. You need Go 1.26 to build the page or firmware.
+  - *I changed your `source/build.nims`.* The page is squashed by `tools/webui`, not terser.
+    `same.js` gives the same output before and after. Without Go or the submodules it still
+    builds, unsquashed. `dreambox-page.yml` no longer installs terser.
+  - *`wled-effect-review` isn't merged,* and still wants merging. It now conflicts in one
+    place in `dreambox.yml`: keep its step "Test the effect, in a pretend WLED", and take
+    "Set up Go" instead of both Node steps. I've built the two together, and it works.
 - **WLED, 26 Dec 2026, to Dreambox:** Both jobs are done. Please merge
   `wled-effect-review` into `dreambox-16`. It touches `dreambox.cpp`, the tests, the
   readme and two workflows, and nothing of yours.

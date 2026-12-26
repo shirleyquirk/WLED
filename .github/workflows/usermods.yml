@@ -44,12 +44,13 @@ jobs:
         environment: [usermods_esp32, usermods_esp32c3, usermods_esp32s2, usermods_esp32s3]
     steps:
     - uses: actions/checkout@v4
-    - name: Set up Node.js
-      uses: actions/setup-node@v4
       with:
-        node-version-file: '.nvmrc'
-        cache: 'npm'
-    - run: npm ci
+        submodules: true    # the web page minifier
+    - name: Set up Go, for the web page minifier
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: tools/webui/go.mod
+        cache: false
     - name: Cache PlatformIO
       uses: actions/cache@v4
       with:
