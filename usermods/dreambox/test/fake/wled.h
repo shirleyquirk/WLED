@@ -64,8 +64,10 @@ struct File {
   }
 };
 struct Disk {
+  void (*whenListed)() = nullptr;                     // the web server, getting in the way
   File open(const String& path, const char*) {
     File f;
+    if (path == "/" && whenListed) whenListed();
     if (path == "/") { f.label = "/"; for (const auto& each : disk) f.listing.push_back(each.first); }
     else if (disk.count(path)) { f.label = path; f.bytes = disk[path]; }
     return f;

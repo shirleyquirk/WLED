@@ -126,6 +126,10 @@ class DreamboxUsermod : public Usermod {
 
   // The path of the dream to play, or "" if there are none.
   static String choose(const char* name, byte slider) {
+    // Usually it's there under exactly that name. That's quicker to find than
+    // listing everything, and a listing ends early if a file in it won't open.
+    const String wanted = String('/') + name + F(".drm");
+    if (name[0] && WLED_FS.exists(wanted)) return wanted;
     std::vector<String> found;
     File root = WLED_FS.open("/", "r");
     for (File f = root.openNextFile(); f; f = root.openNextFile()) {
@@ -136,7 +140,6 @@ class DreamboxUsermod : public Usermod {
     }
     root.close();
     if (found.empty()) return String();
-    const String wanted = String('/') + name + F(".drm");
     for (const String& path : found) if (path.equalsIgnoreCase(wanted)) return path;
     std::sort(found.begin(), found.end());
     return found[slider * found.size() / 256];
@@ -156,7 +159,9 @@ class DreamboxUsermod : public Usermod {
       _seenFiles = files;
       _seenSlider = SEGMENT.intensity;
       strlcpy(_seenName, name, sizeof(_seenName));
-      const String path = choose(name, SEGMENT.intensity);
+      // From here on use the copy: WLED's web server can change the segment's name,
+      // and free the old one, if reading the files takes long.
+      const String path = choose(_seenName, _seenSlider);
       if (path.length() == 0) {
         forget();
         return fail("no .drm files yet");

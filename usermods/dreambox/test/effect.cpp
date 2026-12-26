@@ -150,6 +150,18 @@ int main(int argc, char** argv) {
   save(drm.c_str(), files[drm]);
   save(gif.c_str(), files[gif]);
 
+  printf("Renamed while it's looking for the file\n");
+  static char* name;
+  name = strdup(argv[1]);
+  name[0] = toupper(name[0]);                         // not the exact name, so it reads the list
+  a.name = name;
+  WLED_FS.whenListed = [] { free(name); name = segment->name = strdup("nothing"); };
+  run(2500, {});
+  run(500, {&a});
+  WLED_FS.whenListed = nullptr;
+  expect(says().find(argv[1]) == 0, "finds the one it was asked for");
+  a.name = argv[1];
+
   printf("An update while dreaming\n");
   run(2500, {&a});
   usermod->onUpdateBegin(true);
