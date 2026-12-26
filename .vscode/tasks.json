@@ -28,12 +28,12 @@
       }
     },
     {
-      "type": "npm",
-      "script": "build",
+      "type": "shell",
+      "command": "python3 tools/webui/build.py",
       "group": "build",
       "problemMatcher": [],
       "label": "Build: HTML only",
-      "detail": "npm run build",
+      "detail": "tools/webui/build.py",
       "presentation": {
         "panel": "shared"
       }

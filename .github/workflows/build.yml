@@ -46,16 +46,17 @@ jobs:
         environment: ${{ fromJSON(needs.get_default_envs.outputs.environments) }}
     steps:
     - uses: actions/checkout@v4
+      with:
+        submodules: true    # the web page minifier
     - name: Apply release config
       if: inputs.release
       run: cp .github/platformio_release.ini.template platformio_release.ini
-    - name: Set up Node.js
-      uses: actions/setup-node@v4
+    - name: Set up Go, for the web page minifier
+      uses: actions/setup-go@v5
       with:
-        node-version-file: '.nvmrc'
-        cache: 'npm'
+        go-version-file: tools/webui/go.mod
+        cache: false
     - run: |
-        npm ci
         VERSION=`date +%y%m%d0`
         sed -i -r -e "s/define VERSION .+/define VERSION $VERSION/" wled00/wled.h
     - name: Cache PlatformIO
@@ -96,16 +97,3 @@ jobs:
           build_output/release/*.bin
           build_output/release/*_ESP02*.bin.gz
 
-
-  testCdata:
-    name: Test cdata.js
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Use Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: '.nvmrc'
-          cache: 'npm'
-      - run: npm ci
-      - run: npm test

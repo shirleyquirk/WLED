@@ -1,5 +1,10 @@
 # AGENTS.md — WLED AI Coding Agent & AI Code Review Reference
 
+> **This fork doesn't use npm.** Don't run `npm ci`, `npm run build` or `npm test`, whatever it says below or in the
+> documents it points to: those are upstream's. After cloning, run `git submodule update --init` and have Go 1.26 or newer.
+> Then `pio run` builds the web pages by itself, or run `python3 tools/webui/build.py`. Look at third-party code before
+> running it. The plan, and why: [docs/third-party-code.md](docs/third-party-code.md).
+
 WLED is C++ firmware for ESP32/ESP8266 microcontrollers controlling addressable LEDs,
 with a web UI (HTML/JS/CSS). Built with PlatformIO (Arduino framework) and Node.js tooling.
 

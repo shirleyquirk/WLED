@@ -14,9 +14,13 @@ exec "nim js --hints:off -d:danger -o:" & tmp / "web.js web.nim"
 # This folder's commits, after the 21 from before it moved into WLED.
 let build = "build " & $(21 + parseInt(gorge("git rev-list --count HEAD -- .")) +
   ord(gorge("git status --porcelain -- . ':!index.html'") != "")) & ", " & gorge("date +'%-d %b %H:%M'")
-# Space on the controller is short, so squash the script if terser is about
-# (npm install -g terser).
-if findExe("terser") != "":
-  exec "terser " & tmp / "web.js" & " --compress --mangle --output " & tmp / "web.js"
+# Space on the controller is short, so squash the script, with the minifier that
+# WLED's own pages get. It's Go, from git submodules: see docs/third-party-code.md.
+let webui = thisDir() / "../../../tools/webui"
+if findExe("go") != "" and fileExists(webui / "minify/go.mod"):
+  withDir webui: exec "GOPROXY=off GOTOOLCHAIN=local GOWORK=off GOFLAGS=-mod=mod go build -trimpath -o " & tmp / "webui ."
+  exec tmp / "webui js < " & tmp / "web.js > " & tmp / "small.js"
+  mvFile tmp / "small.js", tmp / "web.js"
+else: echo "Not squashed: that needs Go, and git submodule update --init"
 writeFile "index.html", readFile("page.html").replace("@BUILD@", build).replace("@SCRIPT@", readFile(tmp / "web.js"))
 echo "index.html built: ", build
