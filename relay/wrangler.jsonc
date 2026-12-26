@@ -1,0 +1,11 @@
+{
+  "name": "rig",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Request details would include keys, so keep no logs.
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
+  "exports": { "Relay": { "type": "durable-object", "storage": "sqlite" } }
+}

@@ -1,6 +1,6 @@
 ## Tests of the parts that need no hardware.
 import std/[random, strutils, unittest]
-import ../src/[actions, config, image, ws28]
+import ../src/[actions, config, image, relay, ws28]
 
 const hz = 24_000_000
 
@@ -72,3 +72,27 @@ suite "text":
     check printable("a\e[31m\0b\r\n") == "a^[[31m.b\n"
   test "sha256":
     check sha256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+suite "WebSocket frames":
+  test "the example in RFC 6455":
+    check frame(1, "Hello", [0x37'u8, 0xfa, 0x21, 0x3d]) == "\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58"
+  test "all three lengths, arriving a piece at a time":
+    for n in [0, 5, 125, 126, 65535, 65536, 200_000]:
+      let data = repeat('x', n)
+      var whole = "\x81"
+      if n < 126: whole.add char(n)
+      elif n < 65536: whole.add "\x7e" & char(n shr 8) & char(n and 255)
+      else: whole.add "\x7f\0\0\0\0\0" & char(n shr 16) & char((n shr 8) and 255) & char(n and 255)
+      whole.add data & "\x89\0"
+      var inbox = ""
+      var f: Incoming
+      var got: seq[Incoming]
+      for at in countup(0, whole.high, 1000):
+        inbox.add whole[at .. min(at + 999, whole.high)]
+        while takeFrame(inbox, f): got.add f
+      check got.len == 2 and got[0].data == data and got[0].final and got[1].op == 9 and inbox == ""
+  test "huge or masked frames are refused":
+    var f: Incoming
+    for bad in ["\x81\x7f\xff\xff\xff\xff\xff\xff\xff\xff", "\x81\x85abcd12345"]:
+      var inbox = bad
+      expect LinkError: discard takeFrame(inbox, f)

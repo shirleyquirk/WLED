@@ -4,9 +4,8 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/rig serve /etc/rig.json
+ExecStart=/usr/local/bin/rig connect /etc/rig.json
 User=rig
-SupplementaryGroups=dialout plugdev
 StateDirectory=rig
 Environment=HOME=/var/lib/rig
 Restart=always

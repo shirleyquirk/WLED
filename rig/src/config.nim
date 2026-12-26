@@ -1,5 +1,5 @@
 ## The rig's settings file. It lives on the rig, never in the repository.
-import std/[json, os, strutils, tables]
+import std/[json, os, strutils, tables, uri]
 import image
 
 type
@@ -7,9 +7,9 @@ type
     chip*, port*, note*: string
     autoReset*: bool          ## the board has the usual DTR/RTS reset circuit
   Config* = object
-    address*: string
-    port*: int
-    keySha256*: string        ## of the access key; the key itself is not kept
+    keySha256*: string        ## of Claude's key; the key itself is not kept
+    relayUrl*, relayKey*: string
+    transport*: seq[string]   ## replaces openssl, for tests
     buildUrl*: string         ## where builds are fetched from; a file name is added
     dir*: string              ## for downloads and the job log
     esptool*, sigrok*, curl*: seq[string]
@@ -27,15 +27,23 @@ proc words(j: JsonNode; key: string; default: seq[string]): seq[string] =
 proc loadConfig*(path: string): Config =
   let j = parseFile(path)
   result = Config(
-    address: j{"address"}.getStr("127.0.0.1"),
-    port: j{"port"}.getInt(8765),
     keySha256: j{"keySha256"}.getStr.toLowerAscii,
+    relayUrl: j{"relayUrl"}.getStr,
+    relayKey: j{"relayKey"}.getStr,
+    transport: j.words("transport", @[]),
     buildUrl: j{"buildUrl"}.getStr,
     dir: j{"dir"}.getStr("/var/lib/rig"),
     esptool: j.words("esptool", @["esptool"]),
     sigrok: j.words("sigrok", @["sigrok-cli"]),
     curl: j.words("curl", @["curl"]),
     baud: j{"baud"}.getInt(460800))
+  if result.relayUrl.len > 0:
+    let u = parseUri(result.relayUrl)
+    if u.scheme != "wss" or not validName(u.hostname) or u.port.len > 0 or
+        u.path != "/rig" or u.query.len > 0 or u.username.len > 0:
+      raise newException(ValueError, "relayUrl must look like wss://NAME/rig")
+  if not result.relayKey.allCharsInSet(HexDigits):
+    raise newException(ValueError, "relayKey must be the key that rig key made")
   for name, b in j{"boards"}.getFields:
     let board = Board(chip: b{"chip"}.getStr, port: b{"port"}.getStr,
                       note: b{"note"}.getStr, autoReset: b{"autoReset"}.getBool(true))

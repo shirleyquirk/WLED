@@ -1,7 +1,7 @@
 {
-  "address": "127.0.0.1",
-  "port": 8765,
   "keySha256": "",
+  "relayKey": "",
+  "relayUrl": "",
   "buildUrl": "https://raw.githubusercontent.com/shirleyquirk/WLED/rig-builds/",
   "dir": "/var/lib/rig",
   "boards": {

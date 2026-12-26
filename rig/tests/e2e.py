@@ -1,13 +1,14 @@
-"""Drives the real server over HTTP, against an emulated ESP32.
+"""Drives the whole path: HTTP, the real Worker on Cloudflare's runtime, the
+rig, the real esptool, and an emulated ESP32.
 
-  python3 e2e.py RIG QEMU ESPTOOL IMAGE TEXT
+  python3 e2e.py RIG WORKERD QEMU ESPTOOL IMAGE TEXT
 
 IMAGE is a whole-flash image for the classic ESP32 that prints TEXT once it is
 up. It is flashed through the ESP32's own ROM loader, then started. Needs socat.
 """
 import hashlib, http.client, json, os, subprocess, sys, tempfile, threading, time
 
-rig, qemu, esptool, image, expect = [os.path.abspath(a) for a in sys.argv[1:5]] + [sys.argv[5]]
+rig, workerd, qemu, esptool, image, expect = [os.path.abspath(a) for a in sys.argv[1:6]] + [sys.argv[6]]
 here = os.path.dirname(os.path.abspath(__file__))
 tmp = tempfile.mkdtemp()
 tty, port, uart = f'{tmp}/tty', 18765, 18766
@@ -19,8 +20,8 @@ def check(name, ok, detail=''):
     if not ok: bad.append(name)
 
 
-def start(*cmd):
-    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=open(f'{tmp}/log', 'ab'), stderr=subprocess.STDOUT)
+def start(*cmd, env=None):
+    p = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=open(f'{tmp}/log', 'ab'), stderr=subprocess.STDOUT)
     procs.append(p)
     return p
 
@@ -63,8 +64,8 @@ def tool(name, **args):
 
 
 try:
-    out = subprocess.check_output([rig, 'key'], text=True).split()
-    key, digest = out[out.index('again):') + 1], out[-1].strip('"')
+    keys = dict(l.split('=') for l in subprocess.check_output([rig, 'keys'], text=True).split())
+    key, digest = keys['CLAUDE_KEY'], keys['CLAUDE_KEY_SHA256']
     os.mkdir(f'{tmp}/web')
     data = open(image, 'rb').read()
     sha = hashlib.sha256(data).hexdigest()
@@ -73,18 +74,27 @@ try:
     open(f'{tmp}/web/s3.bin', 'wb').write(other)
     open(f'{tmp}/flash.img', 'wb').write(b'\xff' * 0x400000)
     py = sys.executable
-    json.dump({'port': port, 'keySha256': digest, 'dir': f'{tmp}/state', 'buildUrl': 'https://example.invalid/',
+    json.dump({'keySha256': digest, 'relayUrl': 'wss://relay.invalid/rig', 'relayKey': keys['RIG_KEY'],
+               'transport': ['socat', '-', f'TCP:127.0.0.1:{port}'], 'dir': f'{tmp}/state', 'buildUrl': 'https://example.invalid/',
                'esptool': [esptool], 'sigrok': [py, f'{here}/fake_sigrok.py'],
                'curl': [py, f'{here}/fake_curl.py', f'{tmp}/web'], 'baud': 115200,
                'boards': {'emu': {'chip': 'esp32', 'port': tty, 'autoReset': False},
                           'gone': {'chip': 'esp32', 'port': f'{tmp}/none'}}}, open(f'{tmp}/rig.json', 'w'))
-    start(rig, 'serve', f'{tmp}/rig.json')
-    time.sleep(.5)
+    start(workerd, 'serve', '--experimental', f'{here}/relay.capnp',
+          env={k: v for k, v in keys.items() if k.endswith('SHA256')})
+    time.sleep(2)
+    check('rig away: 503', rpc('ping')[0] == 503)
+    server = start(rig, 'connect', f'{tmp}/rig.json')
+    for _ in range(50):
+        if rpc('ping')[0] == 200: break
+        time.sleep(.2)
 
     # Who gets in
     check('no key: 401', http_('POST', '/mcp', '{}')[0] == 401)
     check('no key, any path: 401 and nothing said', http_('GET', '/')[:2] == (401, b''))
     check('wrong key: 401', http_('POST', '/mcp', '{}', 'f' * 64)[0] == 401)
+    check("the rig's key doesn't open Claude's door", http_('POST', '/mcp', '{}', keys['RIG_KEY'])[0] == 401)
+    check("Claude's key doesn't open the rig's door", http_('GET', '/rig', key=key)[0] == 401)
     check('the hash is not a key', http_('POST', '/mcp', '{}', digest)[0] == 401)
     check('another site: 403', rpc('ping', headers={'Origin': 'https://example.com'})[0] == 403)
     check('GET: 405', http_('GET', '/mcp', key=key)[0] == 405)
@@ -145,8 +155,20 @@ try:
     fr = r['channels']['2']['frames'] if ok else []
     check('... and both in a longer one', [x['lights'] for x in fr] == [300, 300] and fr[0]['first'] == '000102 030405', r)
 
+    # Losing the rig
+    result.clear()
+    start('socat', f'pty,raw,echo=0,link={tty}', 'PIPE')       # a board that says nothing
+    time.sleep(.3)
+    t = threading.Thread(target=lambda: result.append(rpc('tools/call', {'name': 'serial', 'arguments': {'board': 'emu', 'seconds': 30}})[0]))
+    t.start(); time.sleep(1); server.kill(); server.wait(); t.join(20)
+    check('rig lost in the middle: 503 at once', result == [503], result)
+    server = start(rig, 'connect', f'{tmp}/rig.json')
+    time.sleep(1)
+    check('and back again', rpc('ping')[0] == 200)
+
     log = open(f'{tmp}/state/jobs.jsonl').read()
-    check('jobs logged, key never', sha in log and key not in log + open(f'{tmp}/log', errors='replace').read())
+    logs = log + open(f'{tmp}/log', errors='replace').read()
+    check('jobs logged, keys never', sha in log and key not in logs and keys['RIG_KEY'] not in logs)
     r = subprocess.run([rig, 'stdio', f'{tmp}/rig.json'], input='{"jsonrpc":"2.0","id":1,"method":"ping"}\n', capture_output=True, text=True)
     check('stdio answers', json.loads(r.stdout)['result'] == {})
 finally:

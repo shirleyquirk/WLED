@@ -1,5 +1,5 @@
 ## The Model Context Protocol, version 2025-11-25 and the two before it: only
-## the parts a server with a few tools needs. It knows nothing about HTTP.
+## the parts a server with a few tools needs. It knows nothing about the network.
 import std/[asyncdispatch, json, sequtils]
 import actions, image
 
@@ -40,7 +40,7 @@ let tools* = %*[
    "inputSchema": {"type": "object", "additionalProperties": false, "required": ["channels"], "properties": {
        "channels": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 7}, "minItems": 1, "maxItems": 8},
        "milliseconds": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50},
-       "show": {"type": "integer", "minimum": 0, "maximum": 1000, "default": 10, "description": "Lights to print for each frame"}}}}]
+       "show": {"type": "integer", "minimum": 0, "maximum": 300, "default": 10, "description": "Lights to print for each of the first five frames"}}}}]
 
 proc typeOk(v: JsonNode; want: string): bool =
   case want

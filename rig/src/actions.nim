@@ -158,7 +158,7 @@ proc hexOf(bytes: openArray[byte]): string =
 proc captureLeds*(rig: Rig; channels: seq[int]; milliseconds, show: int): Future[JsonNode] {.async.} =
   ## Reports bytes in the order they were on the wire, three to a light.
   if milliseconds notin 1 .. 1000: fail "milliseconds must be from 1 to 1000"
-  if show notin 0 .. 1000: fail "show must be from 0 to 1000"
+  if show notin 0 .. 300: fail "show must be from 0 to 300"
   if channels.len notin 1 .. 8: fail "name one to eight channels"
   for c in channels:
     if c notin 0 .. 7: fail "channels are 0 to 7"
@@ -178,9 +178,10 @@ proc captureLeds*(rig: Rig; channels: seq[int]; milliseconds, show: int): Future
       let d = decode(samples.toOpenArrayByte(0, samples.high), c, sampleHz)
       var frames = newJArray()
       for f in d.frames:
+        let some = if frames.len < 5: min(f.bytes.len, show * 3) else: 0   # keep answers short
         frames.add %*{"startMs": round(f.startNs / 1_000_000, 3), "lights": f.bytes.len / 3,
                       "strayBits": f.strayBits, "sha256": sha256Hex(cast[string](f.bytes)),
-                      "first": hexOf(f.bytes.toOpenArray(0, min(f.bytes.len, show * 3) - 1))}
+                      "first": hexOf(f.bytes.toOpenArray(0, some - 1))}
       let t = d.timing
       result["channels"][$c] = %*{"frames": frames, "badPulses": d.badPulses,
         "idleHigh": d.idleHigh, "ns": {"zeroHigh": [t.t0hMin, t.t0hMax],
