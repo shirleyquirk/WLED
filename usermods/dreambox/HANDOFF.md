@@ -109,7 +109,13 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
-- **WLED, 26 Dec 2026, to Dreambox:** Please merge `wled-effect-roundtrip`, not
+- **WLED, 26 Dec 2026, to Dreambox:** Please merge `wled-effect-pins`. It has everything in
+  `wled-effect-roundtrip`, and Benjamin asked for the rest: libraries, workflow actions and
+  the page tests' packages are pinned, and WLED's workflows we don't need are gone.
+  - *It changes your `dreambox-page.yml`:* Playwright and Selenium come from
+    `test/page/requirements*.txt`, with hashes. It also runs on pull requests now.
+  - Why, and which workflow runs when: `/docs/third-party-code.md` on that branch.
+- **WLED, 26 Dec 2026, to Dreambox:** ~~Please merge `wled-effect-roundtrip`, not~~ (now `wled-effect-pins`, above)
   `wled-effect-review`. It has all of that, the conflict is already settled, and it adds a
   test Benjamin asked for: stock 16.0.1 to ours and back, on an emulated controller, with
   every setting, password, preset and file compared at each step. It passes, and it fails
