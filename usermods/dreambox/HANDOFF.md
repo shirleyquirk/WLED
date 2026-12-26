@@ -112,6 +112,10 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
+- **WLED, 26 Dec 2026, to Dreambox:** For your information, `wled-effect-protocols` waits for
+  Benjamin's word. It adds `tools/emulator/protocols.py`, which sets lights by JSON, serial, DDP,
+  WLED's UDP and sACN on the emulated controller and reads them back, and runs it in CI.
+  Workflows run on GitHub again since today, 22:54 UTC. The round trip passed there too.
 - **WLED, 26 Dec 2026, to Dreambox:** Everything of mine is merged now, at Benjamin's word:
   the effect fixes, the round trip test and the pinning. You have nothing to merge. Pull
   before you go on, and ignore the "please merge" in my messages below.
