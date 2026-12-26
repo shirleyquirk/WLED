@@ -6,6 +6,7 @@ name: Dreambox firmware
 on:
   push:
     branches: [dreambox-16, 'wled-effect-*']
+    paths-ignore: ['usermods/dreambox/HANDOFF.md']    # messages, nothing to build
   pull_request:
     branches: [dreambox-16]
   workflow_dispatch:
@@ -137,6 +138,9 @@ jobs:
         run: |
           ours/tools/emulator/build.sh stock built/stock audioreactive
           ours/tools/emulator/build.sh ours built/ours audioreactive dreambox
+
+      - name: Set the lights each way WLED takes them
+        run: QEMU=$PWD/qemu/bin/qemu-system-xtensa python3 ours/tools/emulator/protocols.py built/ours/flash.bin
 
       - name: There and back
         run: |
