@@ -1,0 +1,14 @@
+{
+  "address": "127.0.0.1",
+  "port": 8765,
+  "keySha256": "",
+  "buildUrl": "https://raw.githubusercontent.com/shirleyquirk/WLED/rig-builds/",
+  "dir": "/var/lib/rig",
+  "boards": {
+    "classic1": {
+      "chip": "esp32",
+      "port": "/dev/serial/by-path/PUT-THE-PORT-HERE",
+      "note": "WROOM-32D"
+    }
+  }
+}
