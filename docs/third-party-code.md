@@ -42,8 +42,20 @@ comes loose.
 - **The page tests' Python packages:** versions and hashes, in `usermods/dreambox/test/page/requirements*.txt`. None had
   a known hole that day. Selenium was pinned but not run. Playwright brings its own Node, and downloads its browsers
   without a hash of ours. It only runs tests, never a build.
-- **Removed here:** upstream's `nightly.yml`, `release.yml`, `pr-merge.yaml`, `stale.yml` and `test.yaml`. They gave
-  GitHub tokens to other people's actions, and did nothing for us. `main` still has them, as it mirrors upstream.
+
+## Which workflows run here
+
+| Workflow | Here |
+| --- | --- |
+| `dreambox.yml`, `dreambox-page.yml` | Ours. On pushes and pull requests to `dreambox-16`, and `dreambox.yml` on `wled-effect-*` too |
+| `wled-ci.yml`, with `build.yml` | Kept, for work going upstream: all 23 boards, on branches called `upstream-*` and pull requests to `main` |
+| `usermods.yml` | Removed. It skips pull requests from the same repo, so it never did anything here |
+| `nightly.yml`, `release.yml` | Removed. They publish WLED's own releases, with other people's actions holding a GitHub token |
+| `pr-merge.yaml`, `test.yaml` | Removed. They tell WLED's Discord and web installer, and need WLED's secrets |
+| `stale.yml` | Removed. It closes old issues and pull requests |
+
+**Each branch has its own copies, and timed workflows run from `main`,** which mirrors upstream. Removing `nightly.yml`
+here doesn't stop the one on `main`: that has to be disabled on GitHub's Actions page, and `stale.yml` too if it shows up there.
 
 ## Still to do
 

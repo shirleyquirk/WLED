@@ -1,12 +1,13 @@
 name: WLED CI
 
 on:
+  # Builds every board WLED supports, 23 of them. Here that's for work going
+  # upstream: push it as upstream-something, or open a pull request to main.
+  # Ours has a much shorter build, in dreambox.yml.
   push:
-    branches:
-      - '*'
-      - '!dreambox-16'    # has its own, much shorter build
-      - '!wled-effect-*'  # the same
+    branches: ['upstream-*']
   pull_request:
+    branches: [main]
 
 jobs:
   wled_build:

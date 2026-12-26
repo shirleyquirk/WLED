@@ -10,6 +10,12 @@ on:
       - 'usermods/dreambox/source/**'
       - 'usermods/dreambox/test/page/**'
       - '.github/workflows/dreambox-page.yml'
+  pull_request:
+    branches: [dreambox-16]
+    paths:
+      - 'usermods/dreambox/source/**'
+      - 'usermods/dreambox/test/page/**'
+      - '.github/workflows/dreambox-page.yml'
   workflow_dispatch:
 
 permissions:

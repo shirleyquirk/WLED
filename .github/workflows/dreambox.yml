@@ -6,6 +6,8 @@ name: Dreambox firmware
 on:
   push:
     branches: [dreambox-16, 'wled-effect-*']
+  pull_request:
+    branches: [dreambox-16]
   workflow_dispatch:
 
 permissions:
