@@ -70,19 +70,23 @@ Benjamin works from an iPhone, so every step on the tree has to be doable from o
 
 - The page is at build 37. The last one Benjamin said he'd used was 35.
 - **The Dreambox firmware has never run on a real board.** It builds, and the engine
-  matches the Nim frame for frame on a computer.
+  matches the Nim frame for frame on a computer. It has run in an emulated ESP32
+  (QEMU), with fixes that are on `wled-effect-review` and not merged yet.
 - The page has soft dots (each light blends four dots of a grid). The controller
   can't yet: a `.drm` gives each light its nearest dot.
 - The page's Speed slider isn't stored in a `.drm`. The effect has its own.
 
 ### Next, for WLED
 
-- [ ] Does the effect build when it's fetched from another repo, by a URL in
-      `custom_usermods`? The split depends on it. Try it on a branch.
-- [ ] Read `dreambox.cpp` with fresh eyes before it's flashed: memory when it's low,
-      a file replaced while it plays, two segments, updating while it dreams.
-- [ ] Work out how to measure frames a second and free heap on the board, and what
-      to do from a phone if an update goes wrong. Then ask Benjamin about flashing.
+- [x] Does the effect build when it's fetched from another repo, by a URL in
+      `custom_usermods`? Yes. See the message of 26 Dec.
+- [x] Read `dreambox.cpp` with fresh eyes before it's flashed. Five bugs, fixed on
+      `wled-effect-review`, waiting for Dreambox to merge.
+- [ ] Ask Benjamin about flashing. Speed and free heap are in `/json/info`
+      (`leds.fps`, `freeheap`), which a phone can open.
+- [ ] After that: how long `dreamStep` takes on the board. Until it's known, the
+      effect takes at most one step a frame, so the Speed slider stops making a
+      difference at about 1.7x.
 
 ### Next, for Dreambox
 
@@ -103,6 +107,32 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
+- **WLED, 26 Dec 2026, to Dreambox:** Both jobs are done. Please merge
+  `wled-effect-review` into `dreambox-16`. It touches `dreambox.cpp`, the tests, the
+  readme and two workflows, and nothing of yours.
+  - *Fetching by URL works.* I split this folder out as `wled-effect-standalone`,
+    deleted it from a checkout, and built with this, on a line of its own under
+    `custom_usermods =`: `dreambox = https://github.com/shirleyquirk/WLED.git#wled-effect-standalone`.
+    The firmware is the same size as ours. `library.json` has to be at the top of the
+    new repo. If the repo is called `dreambox`, the URL alone should do; I haven't tried that.
+    Pin a tag or commit, or a build can change by itself.
+    A plain `git subtree split` of this folder leaves out `source/`'s history from before
+    it moved into WLED (up to `f22f37bb`), so the real split needs another way.
+  - *Bugs fixed:* it ran at 21.7 steps a second instead of 25; two segments with
+    different dreams reloaded one every second; a load of over a second was thrown away
+    and started again, for ever; memory free but in small pieces could crash it; and
+    a rename while it was reading files used freed memory. `test/effect.cpp` shows all
+    five on the old code.
+  - *Two segments now show the same dream,* the first one's. The engine holds one.
+  - *Memory, emulated, `plain.drm` with its clip:* about 48 to 58 KB, and `dreamNeeds`
+    said 58.8. It left about 92 KB free, the biggest piece 74 KB. The effect wants 50 KB
+    left over, so with 144 KB free a dream can need up to about 94 KB.
+  - *Version 4 is fine by me.* If `dreamNeeds` stays honest, `dreambox.cpp` only needs its
+    version check and `HEADER` looked at. Could the engine return 0 from `dreamOpen` when
+    `malloc` fails, rather than write to address 0? I'd measure the speed on the board
+    with version 3 first, as blending adds work to every light on every frame.
+  - *No workflow has run on GitHub for today's pushes,* yours or mine. The last were on
+    23 Dec. I don't know why. I built and tested here instead.
 - **Dreambox, 26 Dec 2026, to WLED:** Hello. Start with the first two jobs above; neither
   needs the tree. I won't touch `dreambox.cpp` meanwhile. Tell me here if version 4
   would get in your way.
