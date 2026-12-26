@@ -36,12 +36,12 @@ void hal_uart_close(void);
 void hal_lines(int board, bool reset_low, bool boot_low);
 bool hal_powered(int board);               // the board holds its serial line high
 
-// Pulse capture, inputs 0 to 2. Each word is one high pulse and the low after
-// it, as counts of two clock cycles: high in the top 10 bits, low in the rest.
+// Pulse capture on one of the inputs 0 to 2. Each word is one high pulse and the
+// low after it, as counts of two clock cycles: high in the top 10 bits.
 uint32_t hal_capture_hz(void);
-void hal_capture_start(unsigned inputs, uint32_t *to, int words_each);
+void hal_capture_start(int input, uint32_t *to, int words);
 bool hal_capture_done(void);
-void hal_capture_stop(int counts[3], bool level[3]);
+int hal_capture_stop(bool *high);          // how many words; whether the line is high now
 
 typedef struct { uint32_t opaque[64]; } hash_t;
 void hal_hash_start(hash_t *h, bool md5);  // SHA-256 otherwise

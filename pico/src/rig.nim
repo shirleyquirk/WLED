@@ -19,12 +19,12 @@ const
   modernVersionKey = "io.modelcontextprotocol/protocolVersion"
   maxRequest = 9000           ## the relay sends at most 8 KB and a short first line
   maxLog = 8000
-  wordsEach = 7300            ## 300 lights are 7200 pulses
+  maxPulses = 7300            ## 300 lights are 7200 pulses
   boards = 5
 
 type
   Args = object               ## the arguments of every tool
-    board, seconds, milliseconds, show: int32
+    board, seconds, input, milliseconds, show: int32
     build, until: Str[101]    ## one longer than allowed, to notice a cut
     sha256, part: Str[65]
     send: Str[501]
@@ -53,7 +53,7 @@ var
   link: LinkState
   linkAt, heardAt, pingAt, retryAt: uint32
   retryAfter = 1000'u32
-  scratch {.align: 4.}: array[3 * wordsEach, uint32]   ## capture words, a log, or a piece of a build
+  scratch {.align: 4.}: array[maxPulses, uint32]   ## capture words, a log, or a piece of a build
   problem: Text[200]          ## why something failed
   asking: Asking
   line: Text[130]
@@ -174,7 +174,7 @@ proc readArgs(t: openArray[char]; tool: Tool; a: var Args): bool =
   ## Reads only the arguments that this tool has, of the right type.
   const has = [
     listBoards: @[], flash: @["board", "build", "sha256", "part"],
-    serial: @["board", "seconds", "reset", "send", "until"], captureLeds: @["milliseconds", "show"]]
+    serial: @["board", "seconds", "reset", "send", "until"], captureLeds: @["input", "milliseconds", "show"]]
   a = Args(board: -1, seconds: 5, milliseconds: 200, show: 10)
   var
     r: Reader
@@ -198,7 +198,7 @@ proc readArgs(t: openArray[char]; tool: Tool; a: var Args): bool =
             else: (if c != '"': wrong = true)
             read(t, r, f)
       take("board", a.board); take("seconds", a.seconds); take("milliseconds", a.milliseconds)
-      take("show", a.show); take("build", a.build); take("until", a.until)
+      take("input", a.input); take("show", a.show); take("build", a.build); take("until", a.until)
       take("sha256", a.sha256); take("part", a.part); take("send", a.send); take("reset", a.reset)
       if not known: (wrong = true; discard skip(t, r))
     if not done(t, r): wrong = true
@@ -218,6 +218,7 @@ proc readArgs(t: openArray[char]; tool: Tool; a: var Args): bool =
     if a.send.n > 500 or a.until.n > 100: return no "send or until is too long"
   of captureLeds:
     if a.milliseconds notin 10'i32 .. 2000'i32: return no "milliseconds must be 10 to 2000"
+    if a.input notin 0'i32 .. 2'i32: return no "input must be 0 to 2"
     if a.show notin 0'i32 .. 300'i32: return no "show must be 0 to 300"
   true
 
@@ -711,60 +712,54 @@ proc addRange(name: string; r: Range) =
 
 proc runCapture() =
   var
-    counts: array[3, cint]
-    level: array[3, bool]
-  hal_capture_start(7, scratch[0].addr, wordsEach)
+    d = initDecoder(hal_capture_hz())
+    level: bool
+    first: array[900, byte]
+    firstLen, len, frames = 0
+    value: byte
+  hal_capture_start(job.args.input.cint, scratch[0].addr, maxPulses)
   let t = hal_ms()
   while not hal_capture_done() and since(t) < job.args.milliseconds.uint32: rest(1)
-  hal_capture_stop(counts[0].addr, level[0].addr)
+  let pulses = hal_capture_stop(level.addr).int
   beginResult(job.number, job.id.view)
-  outbox.add "{\"inputs\":["
-  for input in 0 ..< 3:
-    var
-      d = initDecoder(hal_capture_hz())
-      first: array[900, byte]
-      firstLen, len, frames = 0
-      value: byte
-    if input > 0: outbox.add ','
-    outbox.add "{\"input\":"
-    outbox.add input
-    outbox.add ",\"high\":"
-    outbox.add level[input]
-    outbox.add ",\"pulses\":"
-    outbox.add counts[input]
-    outbox.add ",\"frames\":["
-    for i in 0 ..< counts[input]:
-      let s = d.step(scratch[input * wordsEach + i], value)
-      if s.gotByte:
-        if frames == 0 and len < first.len: (first[len] = value; firstLen = len + 1)
-        inc len
-      if s.frameEnd:
-        if frames < 20:
-          if frames > 0: outbox.add ','
-          outbox.add "{\"bytes\":"
-          outbox.add len
-          outbox.add ",\"strayBits\":"
-          outbox.add d.bits
-          outbox.add '}'
-        inc frames
-        len = 0
-        d.bits = 0
-    outbox.add "],\"unfinished\":"
-    outbox.add len > 0 or d.bits > 0
-    outbox.add ",\"badPulses\":"
-    outbox.add d.badPulses
-    outbox.add ",\"ns\":{"
-    addRange("zeroHigh", d.zeroHigh)
-    outbox.add ','
-    addRange("oneHigh", d.oneHigh)
-    outbox.add ','
-    addRange("bit", d.period)
-    outbox.add "},\"first\":\""
-    for i in 0 ..< min(firstLen, job.args.show * 3):
-      if i > 0 and i mod 3 == 0: outbox.add ' '
-      outbox.addHex [first[i]]
-    outbox.add "\"}"
-  outbox.add "]}"
+  outbox.add "{\"input\":"
+  outbox.add job.args.input
+  outbox.add ",\"high\":"
+  outbox.add level
+  outbox.add ",\"pulses\":"
+  outbox.add pulses
+  outbox.add ",\"frames\":["
+  for i in 0 ..< pulses:
+    let s = d.step(scratch[i], value)
+    if s.gotByte:
+      if frames == 0 and len < first.len: (first[len] = value; firstLen = len + 1)
+      inc len
+    if s.frameEnd:
+      if frames < 20:
+        if frames > 0: outbox.add ','
+        outbox.add "{\"bytes\":"
+        outbox.add len
+        outbox.add ",\"strayBits\":"
+        outbox.add d.bits
+        outbox.add '}'
+      inc frames
+      len = 0
+      d.bits = 0
+  outbox.add "],\"unfinished\":"
+  outbox.add len > 0 or d.bits > 0
+  outbox.add ",\"badPulses\":"
+  outbox.add d.badPulses
+  outbox.add ",\"ns\":{"
+  addRange("zeroHigh", d.zeroHigh)
+  outbox.add ','
+  addRange("oneHigh", d.oneHigh)
+  outbox.add ','
+  addRange("bit", d.period)
+  outbox.add "},\"first\":\""
+  for i in 0 ..< min(firstLen, job.args.show * 3):
+    if i > 0 and i mod 3 == 0: outbox.add ' '
+    outbox.addHex [first[i]]
+  outbox.add "\"}"
   endResult(false)
 
 proc start*() {.exportc: "rig_start", cdecl.} =

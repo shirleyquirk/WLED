@@ -1,0 +1,20 @@
+# Use build.sh, which first turns the Nim into C.
+cmake_minimum_required(VERSION 3.13)
+set(PICO_BOARD pico_w)
+include($ENV{PICO_SDK_PATH}/external/pico_sdk_import.cmake)
+project(rig C CXX ASM)
+pico_sdk_init()
+
+file(GLOB nim ${NIM_C}/*.c)
+add_executable(rig hal_pico.c roots.c ../src/hash.c ${nim})
+pico_generate_pio_header(rig ${CMAKE_CURRENT_LIST_DIR}/capture.pio)
+target_include_directories(rig PRIVATE . ../src ${NIM_LIB})
+target_compile_options(rig PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wno-discarded-qualifiers>)
+target_compile_definitions(rig PRIVATE PICO_MALLOC_PANIC=0)
+set_source_files_properties(roots.c PROPERTIES COMPILE_OPTIONS -Wa,-I${NIM_C} OBJECT_DEPENDS ${NIM_C}/roots.der)
+target_link_libraries(rig pico_stdlib pico_rand pico_cyw43_arch_lwip_poll pico_lwip_mbedtls pico_mbedtls
+  hardware_dma hardware_flash hardware_pio hardware_uart hardware_watchdog)
+pico_enable_stdio_usb(rig 1)
+pico_enable_stdio_uart(rig 0)
+pico_set_program_name(rig "LED test rig")
+pico_add_extra_outputs(rig)

@@ -32,9 +32,9 @@ proc hal_uart_close*()
 proc hal_lines*(board: cint; resetLow, bootLow: bool)
 proc hal_powered*(board: cint): bool
 proc hal_capture_hz*(): uint32
-proc hal_capture_start*(inputs: cuint; to: ptr uint32; wordsEach: cint)
+proc hal_capture_start*(input: cint; to: ptr uint32; words: cint)
 proc hal_capture_done*(): bool
-proc hal_capture_stop*(counts: ptr cint; level: ptr bool)
+proc hal_capture_stop*(high: ptr bool): cint
 proc hal_hash_start*(h: ptr Hash; md5: bool)
 proc hal_hash_add*(h: ptr Hash; src: pointer; n: cint)
 proc hal_hash_end*(h: ptr Hash; to: ptr uint8)

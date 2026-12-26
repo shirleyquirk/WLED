@@ -207,13 +207,16 @@ try:
 
     # The LED signal, as the real capture program would time it
     subprocess.check_call([sys.executable, f'{here}/capture_sim.py', pioasm, f'{tmp}/words'])
-    ok, r = tool('capture_leds', milliseconds=20, show=300)
-    a, b, c = r['inputs'] if ok else [None] * 3
-    check('a whole frame of 300 lights', ok and b['frames'][0] == {'bytes': 900, 'strayBits': 0} and
-          bytes.fromhex(b['first'].replace(' ', '')) == bytes(i % 256 for i in range(900)), str(r)[:900])
-    near = lambda r, ns: r[0] >= ns - 16 and r[1] <= ns + 16
-    check('its timing to 16 ns', near(b['ns']['zeroHigh'], 300) and near(b['ns']['oneHigh'], 800) and near(b['ns']['bit'], 1250) and not b['badPulses'], b['ns'])
-    check('a quiet input and one stuck high', a['frames'] == [] and not a['high'] and c['high'], r)
+    ok, r = tool('capture_leds', input=1, milliseconds=20, show=300)
+    check('a whole frame of 300 lights', ok and r['frames'][0] == {'bytes': 900, 'strayBits': 0} and
+          bytes.fromhex(r['first'].replace(' ', '')) == bytes(i % 256 for i in range(900)), str(r)[:900])
+    near = lambda k, ns: r['ns'][k][0] >= ns - 16 and r['ns'][k][1] <= ns + 16
+    check('its timing to 16 ns', near('zeroHigh', 300) and near('oneHigh', 800) and near('bit', 1250) and not r['badPulses'], r['ns'])
+    ok, r = tool('capture_leds', milliseconds=20)
+    check('a quiet input', ok and r['input'] == 0 and r['frames'] == [] and not r['high'], r)
+    ok, r = tool('capture_leds', input=2, milliseconds=20)
+    check('one stuck high', ok and r['pulses'] == 0 and r['high'], r)
+    check('refused: no such input', not tool('capture_leds', input=3)[0])
 
     # Losing things
     Builds.cut = 200_000

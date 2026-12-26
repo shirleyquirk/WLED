@@ -9,6 +9,8 @@ permissions:
   contents: read
 
 env:
+  PICO_SDK_COMMIT: 079c6f39023649b154152db30f1d781e884879bc   # 2.3.1
+  PICOTOOL_COMMIT: 2041936441b48a3cc53ae3da9e805229fe8f4e18
   NIM_COMMIT: fb70e19b9ad56e973408e95ddbf90eced9c41ce9   # v2.4.4
   QEMU_URL: https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz
   QEMU_SHA256: 0eecb2a34a5586c0e59110f77b9343b7b336e82fdb0e1a30e1dc1bab8a547e35
@@ -28,7 +30,7 @@ jobs:
       - name: Install tools from Ubuntu
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy socat esptool gcc-aarch64-linux-gnu libsdl2-2.0-0 libslirp0
+          sudo apt-get install -qy cmake gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib libsdl2-2.0-0 libslirp0
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
         id: nim
@@ -44,19 +46,27 @@ jobs:
           git checkout -q FETCH_HEAD
           sh build_all.sh
 
-      - name: Unit tests
-        working-directory: rig
-        run: ~/nim/bin/nim c -r --hints:off -o:/tmp/tunit tests/tunit.nim
-
-      - name: Build for this computer and for the Pi
-        working-directory: rig
+      - name: Build the firmware
         run: |
-          ~/nim/bin/nim c -d:release --hints:off -o:/tmp/rig src/rig.nim
-          PATH=~/nim/bin:$PATH ./build-pi.sh /tmp/rig-arm64
-          sha256sum /tmp/rig-arm64
+          fetch() { git init -q $1 && git -C $1 fetch -q --depth 1 https://github.com/raspberrypi/$2 $3 && git -C $1 checkout -q FETCH_HEAD; }
+          fetch ~/pico-sdk pico-sdk $PICO_SDK_COMMIT
+          git -C ~/pico-sdk submodule update -q --init --depth 1 lib/tinyusb lib/cyw43-driver lib/lwip lib/mbedtls
+          fetch ~/picotool picotool $PICOTOOL_COMMIT
+          export PATH=~/nim/bin:$PATH PICO_SDK_PATH=~/pico-sdk picotool_DIR=~/pt/lib/cmake/picotool
+          cmake -S ~/picotool -B ~/picotool/build -DPICOTOOL_NO_LIBUSB=1 -DCMAKE_INSTALL_PREFIX=$HOME/pt
+          make -s -j4 -C ~/picotool/build install
+          pico/build.sh /tmp/pico
+          sha256sum /tmp/pico/rig.uf2
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: rig.uf2
+          path: /tmp/pico/rig.uf2
+
+      - name: Which servers it trusts
+        run: PICO_SDK_PATH=~/pico-sdk pico/tests/tls.sh
 
       - name: Whole rig against an emulated ESP32
-        working-directory: rig
         run: |
           curl -fsSL -o /tmp/qemu.txz "$QEMU_URL"
           curl -fsSL -o /tmp/workerd.tgz "$WORKERD_URL"
@@ -66,4 +76,5 @@ jobs:
           echo "$WORKERD_SHA512  /tmp/workerd.tgz" | sha512sum -c
           mkdir /tmp/workerd && tar xf /tmp/workerd.tgz -C /tmp/workerd --strip-components 1
           mkdir /tmp/qemu && tar xf /tmp/qemu.txz -C /tmp/qemu --strip-components 1
-          python3 tests/e2e.py /tmp/rig /tmp/workerd/bin/workerd /tmp/qemu/bin/qemu-system-xtensa "$(which esptool)" /tmp/image.bin READY
+          PATH=~/nim/bin:$PATH PICO_SDK_PATH=~/pico-sdk pico/tests/build_host.sh /tmp/rig
+          python3 pico/tests/e2e.py /tmp/rig /tmp/workerd/bin/workerd /tmp/qemu/bin/qemu-system-xtensa /tmp/pico/pioasm/pioasm /tmp/image.bin READY

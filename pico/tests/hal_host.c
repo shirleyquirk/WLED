@@ -14,8 +14,6 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
-#include "mbedtls/md5.h"
-#include "mbedtls/sha256.h"
 
 static int env(const char *k) { return atoi(getenv(k)); }
 uint32_t hal_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000 + t.tv_nsec / 1000000; }
@@ -68,22 +66,17 @@ void hal_lines(int board, bool reset_low, bool boot_low) {
 bool hal_powered(int board) { return board == 0; }
 
 // The words come from a file that capture_sim.py made with the real program.
-static uint32_t *into; static int each;
+static uint32_t *into; static int room, input;
 uint32_t hal_capture_hz(void) { return 125000000; }
-void hal_capture_start(unsigned inputs, uint32_t *to, int words) { into = to; each = words; }
+void hal_capture_start(int i, uint32_t *to, int words) { input = i; into = to; room = words; }
 bool hal_capture_done(void) { return false; }
-void hal_capture_stop(int counts[3], bool level[3]) {
-  memset(counts, 0, 3 * sizeof(int)); memset(level, 0, 3);
-  FILE *f = fopen(getenv("CAPTURE_FILE"), "rb");
-  if (f) { counts[1] = fread(into + each, 4, each, f); fclose(f); }
-  level[2] = true;
+int hal_capture_stop(bool *high) {
+  *high = input == 2;
+  FILE *f = input == 1 ? fopen(getenv("CAPTURE_FILE"), "rb") : NULL;
+  int n = f ? fread(into, 4, room, f) : 0;
+  if (f) fclose(f);
+  return n;
 }
-
-typedef union { hash_t h; struct { bool md5; union { mbedtls_md5_context m; mbedtls_sha256_context s; }; }; } ctx;
-_Static_assert(sizeof(ctx) == sizeof(hash_t), "hash_t is too small");
-void hal_hash_start(hash_t *h, bool md5) { ctx *c = (void *)h; c->md5 = md5; if (md5) { mbedtls_md5_init(&c->m); mbedtls_md5_starts(&c->m); } else { mbedtls_sha256_init(&c->s); mbedtls_sha256_starts(&c->s, 0); } }
-void hal_hash_add(hash_t *h, const void *p, int n) { ctx *c = (void *)h; if (c->md5) mbedtls_md5_update(&c->m, p, n); else mbedtls_sha256_update(&c->s, p, n); }
-void hal_hash_end(hash_t *h, uint8_t *to) { ctx *c = (void *)h; if (c->md5) mbedtls_md5_finish(&c->m, to); else mbedtls_sha256_finish(&c->s, to); }
 
 extern void NimMain(void), rig_start(void), rig_step(void);
 int main(void) { NimMain(); rig_start(); for (;;) rig_step(); }
