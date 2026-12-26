@@ -55,8 +55,7 @@ Nim 1.6.14; Node and terser for the page; `pip install playwright` for its tests
 The engine's test, without a board, is the g++ line in `.github/workflows/dreambox.yml`.
 The same workflow builds the firmware on every push and keeps it as
 `WLED_16.0.1_ESP32_dreambox`, along with the official one to go back to.
-`test/compare.py` checks that both have the same partitions, so that an update keeps
-the settings.
+`test/compare.py` checks that ours will start wherever the official one does.
 
 Everything learnt the hard way is in `source/NOTES.md`. Read it before debugging.
 
@@ -69,7 +68,7 @@ Benjamin works from an iPhone, so every step on the tree has to be doable from o
 
 ## Now
 
-- The page is at build 37 and in use on the tree.
+- The page is at build 37. The last one Benjamin said he'd used was 35.
 - **The Dreambox firmware has never run on a real board.** It builds, and the engine
   matches the Nim frame for frame on a computer.
 - The page has soft dots (each light blends four dots of a grid). The controller
