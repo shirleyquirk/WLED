@@ -1,0 +1,8 @@
+[submodule "tools/webui/minify"]
+	path = tools/webui/minify
+	url = https://github.com/tdewolff/minify
+	shallow = true
+[submodule "tools/webui/parse"]
+	path = tools/webui/parse
+	url = https://github.com/tdewolff/parse
+	shallow = true
