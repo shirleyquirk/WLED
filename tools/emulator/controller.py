@@ -14,16 +14,19 @@ def free_port():
 class Controller:
     """`with Controller(flash) as wled:` switches it on, and off at the end."""
 
-    def __init__(self, flash):
+    def __init__(self, flash, udp=()):
+        """`udp`: ports of WLED's to reach as well. `self.udp[port]` is where each one is on this computer."""
         self.flash, self.port, self.log = flash, free_port(), b""
+        self.udp = {port: free_port() for port in udp}
 
     def __enter__(self):
         self.qemu = subprocess.Popen(
             [QEMU, "-M", "esp32", "-display", "none", "-monitor", "none", "-serial", "stdio",
              "-drive", f"file={self.flash},if=mtd,format=raw",
              "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
-             "-nic", f"user,model=open_eth,hostfwd=tcp:127.0.0.1:{self.port}-:80"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+             "-nic", f"user,model=open_eth,hostfwd=tcp:127.0.0.1:{self.port}-:80"
+             + "".join(f",hostfwd=udp:127.0.0.1:{here}-:{there}" for there, here in self.udp.items())],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self._listen, daemon=True).start()
         self.wait()
         return self
@@ -35,6 +38,11 @@ class Controller:
     def _listen(self):
         for piece in iter(lambda: self.qemu.stdout.read1(65536), b""):
             self.log += piece
+
+    def type(self, data):
+        """Into its serial port."""
+        self.qemu.stdin.write(data)
+        self.qemu.stdin.flush()
 
     def get(self, path, send=None, timeout=20):
         data = None if send is None else json.dumps(send).encode()
