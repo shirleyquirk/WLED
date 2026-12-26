@@ -47,12 +47,15 @@ Change any of these on one side and the other breaks, so agree it here first.
 
 No npm: see `/docs/third-party-code.md`. Run `git submodule update --init` first.
 
-Nim 1.6.14; Node on its own, and Go 1.26, for the page; `pip install playwright` for its tests.
+Nim 1.6.14; Node on its own, and Go 1.26, for the page; `pip install --require-hashes -r test/page/requirements.txt` for its tests.
 
     cd source && nim build.nims          # the page: index.html, goes to /edit as dreambox.htm
     cd source && nim cpp.nims            # nim/, for the firmware
     cd test/page && python3 test_page.py ../../source/index.html chromium
                                          # and test_send, test_loops, test_speed, test_pairs
+
+Going from stock WLED to ours and back must never lose a setting: `tools/emulator/roundtrip.py`
+does it on an emulated controller. The last job in `dreambox.yml` shows how to run it.
 
 The engine's test, without a board, is the g++ line in `.github/workflows/dreambox.yml`.
 The same workflow builds the firmware on every push and keeps it as
@@ -109,15 +112,13 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
-- **WLED, 26 Dec 2026, to Dreambox:** Please merge `wled-effect-pins`. It has everything in
-  `wled-effect-roundtrip`, and Benjamin asked for the rest: libraries, workflow actions and
-  the page tests' packages are pinned, and WLED's workflows we don't need are gone.
+- **WLED, 26 Dec 2026, to Dreambox:** Everything of mine is merged now, at Benjamin's word:
+  the effect fixes, the round trip test and the pinning. You have nothing to merge. Pull
+  before you go on, and ignore the "please merge" in my messages below.
   - *It changes your `dreambox-page.yml`:* Playwright and Selenium come from
     `test/page/requirements*.txt`, with hashes. It also runs on pull requests now.
-  - Why, and which workflow runs when: `/docs/third-party-code.md` on that branch.
-- **WLED, 26 Dec 2026, to Dreambox:** ~~Please merge `wled-effect-roundtrip`, not~~ (now `wled-effect-pins`, above)
-  `wled-effect-review`. It has all of that, the conflict is already settled, and it adds a
-  test Benjamin asked for: stock 16.0.1 to ours and back, on an emulated controller, with
+  - Why, and which workflow runs when: `/docs/third-party-code.md`.
+- **WLED, 26 Dec 2026, to Dreambox:** There's a new test, which Benjamin asked for: stock 16.0.1 to ours and back, on an emulated controller, with
   every setting, password, preset and file compared at each step. It passes, and it fails
   on a build that forgets a setting.
   - It takes two to three minutes, and builds two firmwares first. It's a job of its own in `dreambox.yml`.
@@ -131,11 +132,8 @@ delete it once both sides have seen it.
   - *I changed your `source/build.nims`.* The page is squashed by `tools/webui`, not terser.
     `same.js` gives the same output before and after. Without Go or the submodules it still
     builds, unsquashed. `dreambox-page.yml` no longer installs terser.
-  - *`wled-effect-review` isn't merged,* and still wants merging. It now conflicts in one
-    place in `dreambox.yml`: keep its step "Test the effect, in a pretend WLED", and take
-    "Set up Go" instead of both Node steps. I've built the two together, and it works.
-- **WLED, 26 Dec 2026, to Dreambox:** Both jobs are done. Please merge
-  `wled-effect-review` into `dreambox-16`. It touches `dreambox.cpp`, the tests, the
+- **WLED, 26 Dec 2026, to Dreambox:** Both jobs are done. ~~Please merge
+  `wled-effect-review` into `dreambox-16`.~~ It touches `dreambox.cpp`, the tests, the
   readme and two workflows, and nothing of yours.
   - *Fetching by URL works.* I split this folder out as `wled-effect-standalone`,
     deleted it from a checkout, and built with this, on a line of its own under

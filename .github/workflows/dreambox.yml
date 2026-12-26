@@ -5,6 +5,8 @@ name: Dreambox firmware
 
 on:
   push:
+    branches: [dreambox-16, 'wled-effect-*']
+  pull_request:
     branches: [dreambox-16]
   workflow_dispatch:
 
@@ -17,13 +19,20 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           submodules: true    # the web page minifier
 
       - name: Nothing here may use npm
         run: |
           if git grep -nE '\b(npm|npx|yarn|pnpm) +(ci|i|install|exec|run|test|add)\b|actions/setup-node' -- .github/workflows pio-scripts '*.nims' ':!.github/workflows/dreambox.yml'; then
+            echo "::error::See docs/third-party-code.md"; exit 1
+          fi
+
+      - name: Actions and libraries stay pinned
+        run: |
+          if git grep -nE 'uses: +[a-zA-Z][^@]*@' -- .github/workflows | grep -vE '@[0-9a-f]{40}( |$)' ||
+             grep -nE '^ *(https://[^ ]+\.git *(;|$)|https://[^ ]+\.git#|[A-Za-z0-9_-]+/[A-Za-z0-9_-]+ *@ *[~^])' platformio.ini | grep -vE '\.git#[0-9a-f]{40}( |$)|toolchain-xtensa'; then
             echo "::error::See docs/third-party-code.md"; exit 1
           fi
 
@@ -34,14 +43,23 @@ jobs:
           g++ -m32 -msse2 -mfpmath=sse -std=c++11 -O2 -w -fsanitize=address,undefined -ffp-contract=off -I../nim test.cpp ../nim/*.cpp -o test
           for dream in plain dots fire; do gunzip -k $dream.*.gz && ./test $dream.drm $dream.gif $dream.frames || exit 1; done
 
+      - name: Test the effect, in a pretend WLED
+        working-directory: usermods/dreambox/test
+        run: |
+          flags="-m32 -msse2 -mfpmath=sse -std=c++17 -O1 -w -fsanitize=address,undefined -ffp-contract=off"
+          mkdir engine
+          for file in ../nim/*.cpp; do g++ $flags -include fake/memory.h -c $file -o engine/$(basename $file).o || exit 1; done
+          g++ $flags -Ifake effect.cpp ../dreambox.cpp engine/*.o -Wl,--wrap=dreamRoom,--wrap=dreamStep -o effect
+          ./effect plain dots
+
       - name: Set up Go, for the web page minifier
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version-file: tools/webui/go.mod
           cache: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -63,7 +81,66 @@ jobs:
           sha256sum zip/*
 
       - name: Keep the firmware
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: WLED_16.0.1_ESP32_dreambox
           path: zip/
+
+  # Stock WLED to ours and back, on an emulated controller: see tools/emulator/roundtrip.py
+  roundtrip:
+    name: Stock to ours and back, settings kept
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out ours
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          path: ours
+          submodules: true    # the web page minifier
+
+      - name: Check out stock WLED 16.0.1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          repository: wled/WLED
+          ref: 29b389df1c1aaec6ff53aea742d17063b985906c    # v16.0.1
+          path: stock
+
+      - name: Get the firmware just built, and the official one
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: WLED_16.0.1_ESP32_dreambox
+          path: zip
+
+      - name: Set up Go, for the web page minifier
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
+        with:
+          go-version-file: ours/tools/webui/go.mod
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Install PlatformIO
+        run: pip install -r ours/requirements.txt
+
+      - name: Get Espressif's emulator
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy libslirp0 libsdl2-2.0-0 libpixman-1-0
+          curl -sSfL -o qemu.tar.xz https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz
+          echo "fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815  qemu.tar.xz" | sha256sum -c -
+          tar xJf qemu.tar.xz
+
+      - name: Build both for the emulator
+        run: |
+          ours/tools/emulator/build.sh stock built/stock audioreactive
+          ours/tools/emulator/build.sh ours built/ours audioreactive dreambox
+
+      - name: There and back
+        run: |
+          gunzip -k ours/usermods/dreambox/test/plain.*.gz
+          QEMU=$PWD/qemu/bin/qemu-system-xtensa python3 ours/tools/emulator/roundtrip.py --stock built/stock --ours built/ours \
+            --official-bin zip/WLED_16.0.1_ESP32_official.bin --ours-bin zip/WLED_16.0.1_ESP32_dreambox.bin \
+            --file ours/usermods/dreambox/test/plain.drm --file ours/usermods/dreambox/test/plain.gif
