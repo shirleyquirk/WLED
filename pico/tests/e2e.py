@@ -82,7 +82,7 @@ class Builds(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         host, name = self.headers['Host'], self.path.rpartition('/')[2]
         self.protocol_version = 'HTTP/1.1'
-        if host == 'github.com' and self.path == '/shirleyquirk/WLED/releases/download/rig-latest/' + name and name in {**self.files, **self.elsewhere}:
+        if host == 'github.com' and self.path == '/shirleyquirk/WLED/releases/download/rig-v1/' + name and name in {**self.files, **self.elsewhere}:
             self.send_response(302)
             self.send_header('Location', self.elsewhere.get(name) or f'https://release-assets.githubusercontent.com/x/{name}{self.signature}')
             self.send_header('Content-Length', '0')
@@ -187,11 +187,11 @@ try:
     # What it refuses
     ok, r = tool('list_boards')
     check('boards listed', ok and [b['powered'] for b in r['boards']] == [True] + [False] * 4 and r['busy'] == '', r)
-    f = dict(board=0, build='good.bin', sha256=sha, part='full')
-    for name, change in {'path in a build name': {'build': '../good.bin'}, 'line break in a build name': {'build': 'a\r\nb'},
-                         'long build name': {'build': 'a' * 101}, 'no such build': {'build': 'none.bin'}, **{'sent to ' + n: {'build': n} for n in Builds.elsewhere},
+    f = dict(board=0, build='rig-v1/good.bin', sha256=sha, part='full')
+    for name, change in {'path in a build name': {'build': '../good.bin'}, 'way up in a file name': {'build': 'rig-v1/../good.bin'}, 'no tag': {'build': 'good.bin'}, 'two folders': {'build': 'rig-v1/a/good.bin'}, 'line break in a build name': {'build': 'rig-v1/a\r\nb'},
+                         'long build name': {'build': 'rig-v1/' + 'a' * 101}, 'no such build': {'build': 'rig-v1/none.bin'}, **{'sent to ' + n: {'build': 'rig-v1/' + n} for n in Builds.elsewhere},
                          'wrong hash': {'sha256': '0' * 64}, 'no such board': {'board': 5}, 'negative board': {'board': -1},
-                         'other chip': {'build': 's3.bin', 'sha256': hashlib.sha256(other).hexdigest()},
+                         'other chip': {'build': 'rig-v1/s3.bin', 'sha256': hashlib.sha256(other).hexdigest()},
                          'silent board': {'board': 3}, 'not an app': {'part': 'app'},
                          'unknown part': {'part': 'boot'}, 'extra argument': {'port': '/dev/sda'},
                          'argument of another tool': {'show': 3}, 'wrong type': {'board': '0'}}.items():

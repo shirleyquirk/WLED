@@ -12,7 +12,7 @@ and no way to send it a command:
 | Action | What it does |
 |---|---|
 | `list_boards` | The five places for a board, and which have a powered board in them |
-| `flash` | Downloads a build from this repository's [`rig-latest` release](https://github.com/shirleyquirk/WLED/releases/tag/rig-latest), checks its SHA-256 and chip, writes it and verifies it |
+| `flash` | Downloads a build from one of this repository's [releases](https://github.com/shirleyquirk/WLED/releases), checks its SHA-256 and chip, writes it and verifies it |
 | `serial` | Reads a board's log; can restart the board and send it text first |
 | `capture_leds` | Times and decodes the WS28xx signal: frames, lights, colours |
 
@@ -53,7 +53,7 @@ The Pico is set up over USB, which needs a computer for about ten minutes. The r
 works from a phone.
 
 1. Hold the Pico's BOOTSEL button while plugging it in. It appears as a drive. Copy
-   [rig.uf2](https://github.com/shirleyquirk/WLED/releases/download/rig-latest/rig.uf2) to it.
+   [rig.uf2](https://github.com/shirleyquirk/WLED/releases/download/rig-v1/rig.uf2) to it.
 2. Open its console: `screen /dev/tty.usbmodem*` on a Mac, `screen /dev/ttyACM0` on Linux,
    or PuTTY on its COM port on Windows. Press Enter for the list of commands.
 3. Type `wifi` and answer the two questions. The Pico W only does 2.4 GHz. Use a guest
@@ -108,8 +108,9 @@ settings and the new key in the connector.
 | `esp32/` | Nim test firmwares for the ESP32, one of which the rig's tests flash. See its [README](esp32/README.md) |
 
 Nothing built is in git. Each push to this branch makes GitHub Actions
-(`.github/workflows/rig.yml`) build everything, run every test, and only if all pass
-replace the files of the `rig-latest` release. [HANDOFF.md](HANDOFF.md) says where the
+(`.github/workflows/rig.yml`) build everything and run every test, and keep what it built
+for 90 days as the run's `files`. Pushing a tag such as `rig-v2` does the same and then
+publishes the files as a release, which stays. The rig can only flash from releases. [HANDOFF.md](HANDOFF.md) says where the
 work stands.
 
 `pico/tests/e2e.py` sends real requests through the real Worker, on Cloudflare's own

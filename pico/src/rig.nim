@@ -9,7 +9,7 @@ import pull except Text
 
 const
   buildHost = "github.com"
-  buildPath = "/shirleyquirk/WLED/releases/download/rig-latest/"
+  buildPath = "/shirleyquirk/WLED/releases/download/"
   toolList = block:
     var s = ""
     for c in staticRead("tools.json"):
@@ -211,9 +211,14 @@ proc readArgs(t: openArray[char]; tool: Tool; a: var Args): bool =
   of listBoards: discard
   of flash:
     let name = a.build.view
-    if name.n notin 1 .. 100 or name.d[0] notin {'a' .. 'z', 'A' .. 'Z', '0' .. '9'}: return no "bad build name"
+    # TAG/FILE, and neither starts with a dot, so there is no way up and out
+    var slashes = 0
     for i in 0 ..< name.n:
-      if name.d[i] notin {'a' .. 'z', 'A' .. 'Z', '0' .. '9', '.', '_', '-'}: return no "bad build name"
+      let first = i == 0 or name.d[i - 1] == '/'
+      if name.d[i] == '/' and not first: inc slashes
+      elif name.d[i] notin {'a' .. 'z', 'A' .. 'Z', '0' .. '9'} and (first or name.d[i] notin {'.', '_', '-'}):
+        return no "bad build name"
+    if slashes != 1 or name.n > 100 or name.d[name.n - 1] == '/': return no "bad build name"
     if a.sha256.n != 64: return no "sha256 must be 64 hex digits"
     if not (equal(a.part.view.view, "app") or equal(a.part.view.view, "full")): return no "part must be app or full"
   of serial:
@@ -671,16 +676,14 @@ proc doFlash(l: var Loader; size: var uint32): bool =
   if not openBuild(size): return false
   if not l.beginWrite(at, size): return no "erasing failed; the board may need flashing again"
   done = 0
-  var number = 0'u32
   while done < size:
     let n = min(block0.uint32, size - done).int
     if not readBuild(0, n):
       problem.add ", so the board now has half a build"
       return false
     for i in n ..< block0: bytes()[i] = 0xFF
-    if not l.writeBlock(number, toOpenArray(bytes(), 0, block0 - 1)):
+    if not l.writeBlock(toOpenArray(bytes(), 0, block0 - 1)):
       return no "the board stopped answering, and now has half a build"
-    inc number
     done += n.uint32
   if not l.md5Matches(at, size, md5): return no "what was written does not match the build"
   true

@@ -11,6 +11,7 @@ type
     chip*: Chip
     reply: array[128, byte]
     replyLen: int
+    number: uint32            ## of the next block
 
 const
   block0* = 1024              ## bytes in one write, the most the ROM takes
@@ -40,7 +41,9 @@ proc sendPacket(op: byte; words: openArray[uint32]; data: openArray[byte]) =
 
 proc receive(l: var Loader; op: byte; ms: uint32): bool =
   ## Waits for the answer to op, and leaves it in l.reply without its framing.
+  ## Without an answer, l.replyLen is 0.
   let start = hal_ms()
+  l.replyLen = 0
   var
     inside, escaped = false
     n = 0
@@ -119,17 +122,23 @@ proc speedUp*(l: var Loader; board: cint): bool =
 proc beginWrite*(l: var Loader; at, size: uint32): bool =
   ## Erases too, which takes a while.
   let blocks = (size + block0 - 1) div block0
+  l.number = 0
   if l.chip == esp32: l.command(2, [size, blocks, block0, at], ms = 120_000)
   else: l.command(2, [size, blocks, block0, at, 0'u32], ms = 120_000)
 
-proc writeBlock*(l: var Loader; number: uint32; data: openArray[byte]): bool =
-  ## A byte lost on the wire makes the chip refuse the block, or wait for the
-  ## rest of it. So end that message and let the answers to it pass, then send
-  ## the block again.
+proc writeBlock*(l: var Loader; data: openArray[byte]): bool =
+  ## Sends the next block, again if a byte was lost on the wire. A chip that
+  ## didn't answer still waits for the end of the message. One that did must not
+  ## get another end, which would start a message. A block with a bad checksum
+  ## isn't written but has used up its number.
+  const badChecksum = 7
   for _ in 0 ..< 5:
-    if l.command(3, [uint32(data.len), number, 0, 0], data): return true
-    var edge = 0xC0'u8
-    hal_uart_write(edge.addr, 1)
+    let ok = l.command(3, [uint32(data.len), l.number, 0, 0], data)
+    if ok or l.replyLen >= 10 and l.reply[9] == badChecksum: inc l.number
+    if ok: return true
+    if l.replyLen == 0:
+      var edge = 0xC0'u8
+      hal_uart_write(edge.addr, 1)
     l.drop(200)
   false
 
