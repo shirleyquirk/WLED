@@ -9,7 +9,8 @@
 
 - **Commit source, not build output.** If a build makes it, commit what makes it. `tools/source_only.py` checks, in CI too;
   an exception needs a good reason, written there.
-- **CI builds the binaries.** Releases go on GitHub Releases, built by a workflow from a commit anyone can check out.
+- **Binaries come from GitHub, in two kinds.** Actions builds and tests every push, and passes binaries between its jobs
+  as artifacts, which expire. A Release is for a version people keep: tagged, permanent, and built by a workflow from that tag.
 - **Before you stop,** in every session, as containers are wiped:
   1. Look for stranded work: `git status`, `git stash list`, `git log --branches --not --remotes`, and `/tmp`.
   2. Push what's worth keeping to a named branch, with the source and the build script of anything built. Drop the rest.
