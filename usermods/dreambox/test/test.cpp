@@ -35,6 +35,7 @@ static int open(const Bytes& file, uint32_t luck) {
 
 int main(int argc, char** argv) {
   if (argc != 4) return 2;
+  NimMain();
   const Bytes file = read(argv[1]), good = clip = read(argv[2]), want = read(argv[3]);
   const int n = open(file, 4321);
   if (n < 1) return printf("won't open\n"), 1;
@@ -54,7 +55,7 @@ int main(int argc, char** argv) {
 
   // Damaged files must be refused, or at least harmless.
   uint32_t r = 99;
-  int opened = 0;
+  int opened = 0, caught = 0;
   for (int k = 0; k < 2000; k++) {
     Bytes hurt = file;
     clip = good;
@@ -72,8 +73,20 @@ int main(int argc, char** argv) {
       dreamStep(t * 85);
       for (int i = 0; i < m; i++) dreamColour(i, 128);
     }
+    if (dreamProblem()[0] && !caught++) printf("a check failed: %s\n", dreamProblem());
   }
-  printf("2000 damaged files: %d still opened, none crashed\n", opened);
+  printf("2000 damaged files: %d still opened, none crashed, %d failed a check\n", opened, caught);
+
+  // A failed check has to close the show, not the program.
+  clip = good;
+  open(file, 7);
+  const bool fine = !dreamProblem()[0];
+  dreamColour(n, 0);
+  const bool stopped = fine && dreamProblem()[0];
+  dreamStep(255);
+  const bool dark = dreamColour(0, 0) == 0 && dreamFps() == 0;
+  const bool again = open(file, 7) == n && !dreamProblem()[0];
+  printf("a light too far: %s\n", stopped && dark && again ? "caught, and it opens again" : "NOT handled");
   dreamClose();
-  return same != frames;
+  return same != frames || caught || !(stopped && dark && again);
 }

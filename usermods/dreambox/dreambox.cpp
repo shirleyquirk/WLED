@@ -71,7 +71,7 @@ class DreamboxUsermod : public Usermod {
   }
 
   // Reads a dream into memory. dreamOpen() checks every length and index in
-  // the file, so nothing after that can stray outside it. This, the effect and
+  // the file, and show() stops if anything goes wrong later. This, the effect and
   // loop() all run in WLED's main loop, so the memory can't go away mid-frame.
   bool load(const String& path) {
     forget();
@@ -213,6 +213,13 @@ class DreamboxUsermod : public Usermod {
     // Fade from each frame to the next. WLED applies gamma at the end.
     const int lights = SEGLEN;                        // may be more than the dream has
     for (int i = 0; i < lights; i++) SEGMENT.setPixelColor(i, i < _lights ? dreamColour(i, _along * 255.0f) : BLACK);
+
+    // One of the engine's own checks failed. Stay dark until a setting or file changes.
+    if (dreamProblem()[0]) {
+      fail(dreamProblem());
+      forget();
+      SEGMENT.fill(BLACK);
+    }
   }
 
   static void mode_dreambox() { if (_self) _self->show(); }
@@ -220,6 +227,7 @@ class DreamboxUsermod : public Usermod {
  public:
   void setup() override {
     static const char data[] PROGMEM = "Dreambox@!,Dream,Watching to dreaming,,,WLED palette;;!;1;sx=128,ix=0,c1=255";
+    NimMain();                                        // Nim's own start-up: its errors need it
     _self = this;
     strip.addEffect(255, &mode_dreambox, data);
   }

@@ -22,6 +22,7 @@ static unsigned loadTakes = 100;                      // ms
 static size_t heap = 145000, block = 110000;          // free, and the biggest piece of it, with no dream
 static size_t held, most;                             // by the engine
 static int loads, steps, failures;
+static bool breaks = false;                          // the engine makes a mistake at every step
 
 unsigned long millis() { return now; }
 uint32_t esp_random() { return 4321; }
@@ -40,7 +41,7 @@ void* engineRealloc(void* p, size_t n) { check(n); if (p) held -= malloc_usable_
 uint8_t* __real_dreamRoom(int32_t);
 uint8_t* __wrap_dreamRoom(int32_t bytes) { loads++; now += loadTakes; return __real_dreamRoom(bytes); }
 void __real_dreamStep(uint8_t);
-void __wrap_dreamStep(uint8_t dreaming) { steps++; __real_dreamStep(dreaming); }
+void __wrap_dreamStep(uint8_t dreaming) { steps++; __real_dreamStep(dreaming); if (breaks) dreamRepaint(99, 0); }
 }
 
 static void expect(bool good, const char* what) {
@@ -163,6 +164,17 @@ int main(int argc, char** argv) {
   WLED_FS.whenListed = nullptr;
   expect(says().find(argv[1]) == 0, "finds the one it was asked for");
   a.name = argv[1];
+
+  printf("A mistake in the engine\n");
+  breaks = true;                                      // a shade that doesn't exist
+  run(2500, {&a});
+  loads = 0;
+  run(2500, {&a});
+  expect(!lit(a) && held < 100 && loads == 0, ("goes dark, and says: " + says()).c_str());
+  breaks = false;
+  run(2500, {});
+  run(2500, {&a});
+  expect(lit(a), "plays again after another effect");
 
   printf("An update while dreaming\n");
   run(2500, {&a});
