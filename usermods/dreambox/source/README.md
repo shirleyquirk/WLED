@@ -42,7 +42,7 @@ the controller, if there is one; and the one built in, `trees/first/tree-map.txt
 
 `tree-layout.json` has the same places in centimetres, for anything else to use.
 
-Built with Nim 1.6.14. `build.nims` also needs Node, to check that the native
+Needs Nim 1.6 or later. `build.nims` also needs Node, to check that the native
 and JavaScript builds dream identical frames.
 
 ## Read it
@@ -72,8 +72,8 @@ and JavaScript builds dream identical frames.
 | `giffile.nim` | Reads anybody's GIF, for something to watch |
 | `player.nim` | Dreams from that file |
 | `stage.nim` | The whole show with nobody watching: clip, dream, dither, colours. The page's preview and the controller both run this. |
-| `controller.nim`, `cpp.nims` | The stage as C++, for the WLED add-on |
-| `frames.nim` | Writes frames to check that C++ against |
+| `controller.nim` | The stage as C, for the WLED add-on: `nimble build`, in the folder above |
+| `frames.nim` | Writes frames to check that C against |
 | `same.nim` | Prints 41 checksums. A port that prints the same 41 is right. |
 
 ## Known gaps

@@ -1,8 +1,9 @@
 {
   "name": "dreambox",
+  "scripts": {"postinstall": ["nimble", "build"]},
   "build": {
     "libArchive": false,
     "srcDir": ".",
-    "srcFilter": "+<dreambox.cpp> +<nim/*.cpp>"
+    "srcFilter": "+<dreambox.cpp> +<nim/*.c>"
   }
 }

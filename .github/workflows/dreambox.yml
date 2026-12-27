@@ -22,6 +22,10 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           submodules: true    # the web page minifier
+          fetch-depth: 0      # Dreambox's build number counts commits
+
+      - name: Only source is committed
+        run: python3 tools/source_only.py
 
       - name: Nothing here may use npm
         run: |
@@ -36,20 +40,38 @@ jobs:
             echo "::error::See docs/third-party-code.md"; exit 1
           fi
 
+      - name: Set up the latest Nim
+        run: |
+          version=$(curl -sSfL https://nim-lang.org/channels/stable)
+          curl -sSfL https://nim-lang.org/download/nim-$version-linux_x64.tar.xz | tar xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nim-$version/bin" >> "$GITHUB_PATH"
+
+      - name: Make the dream engine's C
+        working-directory: usermods/dreambox
+        run: nimble build
+
       - name: Test the dream engine, as 32-bit code
         working-directory: usermods/dreambox/test
         run: |
           sudo apt-get update -q && sudo apt-get install -qy g++-multilib
-          g++ -m32 -msse2 -mfpmath=sse -std=c++11 -O2 -w -fsanitize=address,undefined -ffp-contract=off -I../nim test.cpp ../nim/*.cpp -o test
-          for dream in plain dots fire; do gunzip -k $dream.*.gz && ./test $dream.drm $dream.gif $dream.frames || exit 1; done
+          flags="-m32 -msse2 -mfpmath=sse -O2 -w -fsanitize=address,undefined -ffp-contract=off"
+          mkdir plain
+          (cd plain && gcc $flags -c ../../nim/*.c)
+          g++ $flags -std=c++11 -I../nim test.cpp plain/*.o -o test
+          nim c -d:float32only -o:frames ../source/frames.nim
+          for dream in plain dots fire; do
+            gunzip -k $dream.*.gz
+            ./frames $dream.drm $dream.gif $dream.frames
+            ./test $dream.drm $dream.gif $dream.frames
+          done
 
       - name: Test the effect, in a pretend WLED
         working-directory: usermods/dreambox/test
         run: |
-          flags="-m32 -msse2 -mfpmath=sse -std=c++17 -O1 -w -fsanitize=address,undefined -ffp-contract=off"
+          flags="-m32 -msse2 -mfpmath=sse -O1 -w -fsanitize=address,undefined -ffp-contract=off"
           mkdir engine
-          for file in ../nim/*.cpp; do g++ $flags -include fake/memory.h -c $file -o engine/$(basename $file).o || exit 1; done
-          g++ $flags -Ifake effect.cpp ../dreambox.cpp engine/*.o -Wl,--wrap=dreamRoom,--wrap=dreamStep -o effect
+          (cd engine && gcc $flags -include ../fake/memory.h -c ../../nim/*.c)
+          g++ $flags -std=c++17 -Ifake effect.cpp ../dreambox.cpp engine/*.o -Wl,--wrap=dreamRoom,--wrap=dreamStep -o effect
           ./effect plain dots
 
       - name: Set up Go, for the web page minifier
@@ -125,6 +147,16 @@ jobs:
 
       - name: Install PlatformIO
         run: pip install -r ours/requirements.txt
+
+      - name: Set up the latest Nim
+        run: |
+          version=$(curl -sSfL https://nim-lang.org/channels/stable)
+          curl -sSfL https://nim-lang.org/download/nim-$version-linux_x64.tar.xz | tar xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nim-$version/bin" >> "$GITHUB_PATH"
+
+      - name: Make the dream engine's C
+        working-directory: ours/usermods/dreambox
+        run: nimble build
 
       - name: Get Espressif's emulator
         run: |
