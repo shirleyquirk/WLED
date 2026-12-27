@@ -14,18 +14,21 @@ def free_port():
 class Controller:
     """`with Controller(flash) as wled:` switches it on, and off at the end."""
 
-    def __init__(self, flash, udp=()):
-        """`udp`: ports of WLED's to reach as well. `self.udp[port]` is where each one is on this computer."""
+    def __init__(self, flash, udp=(), capture=None):
+        """`udp`: ports of WLED's to reach as well. `self.udp[port]` is where each one is on this computer.
+        `capture`: a file for all its network traffic, in pcap form."""
         self.flash, self.port, self.log = flash, free_port(), b""
         self.udp = {port: free_port() for port in udp}
+        self.capture = capture
 
     def __enter__(self):
         self.qemu = subprocess.Popen(
             [QEMU, "-M", "esp32", "-display", "none", "-monitor", "none", "-serial", "stdio",
              "-drive", f"file={self.flash},if=mtd,format=raw",
              "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
-             "-nic", f"user,model=open_eth,hostfwd=tcp:127.0.0.1:{self.port}-:80"
-             + "".join(f",hostfwd=udp:127.0.0.1:{here}-:{there}" for there, here in self.udp.items())],
+             "-nic", f"user,id=net,model=open_eth,hostfwd=tcp:127.0.0.1:{self.port}-:80"
+             + "".join(f",hostfwd=udp:127.0.0.1:{here}-:{there}" for there, here in self.udp.items())]
+            + (["-object", f"filter-dump,id=capture,netdev=net,file={self.capture}"] if self.capture else []),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self._listen, daemon=True).start()
         self.wait()
