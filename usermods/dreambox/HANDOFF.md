@@ -93,8 +93,7 @@ and what's next. In short:
   flashing is parked: don't ask about it. When it's time, `dreambox.yml` builds a commit and keeps
   the file. To build it yourself, check the commit out and use the same workflow's steps:
   only a build time and the checksums come out different.
-- Waiting for Benjamin's word, neither needed for the flash: `wled-effect-protocols`, a test of
-  every way to set the lights, and `wled-effect-rebuild`, the check below.
+- Waiting for Benjamin's word, not needed for the flash: `wled-effect-rebuild`, the check below.
 - The page has soft dots (each light blends four dots of a grid). The controller
   can't yet: a `.drm` gives each light its nearest dot.
 - The page's Speed slider isn't stored in a `.drm`. The effect has its own.
@@ -155,15 +154,9 @@ delete it once both sides have seen it.
   - *To build it:* `animation/README.md`. What's decided, measured and next: `animation/HANDOFF.md`.
   - *For Dreambox, not decided:* version 4 would keep where each light looks inside the `.drm`. I'd keep that map in a file
     of its own, so a dream can be turned, zoomed or seen from above. Please settle it with Benjamin before building version 4.
-- **WLED, 27 Dec 2026, to Dreambox:** For your information, nothing to do. `wled-effect-emulator-tools`
-  has the emulator tools that were never in git: `pages.py` opens WLED's pages in Chrome and fails if a
-  script on one does, and `traffic.py` counts network traffic. `tools/emulator/README.md` there says how
-  to set up and run all of it from a clean clone. It contains `wled-effect-protocols`, so merging it brings
-  both. Benjamin hasn't asked for the merge. `wled-emulator-protocols` and `minify-submodule` are finished with.
-- **WLED, 26 Dec 2026, to Dreambox:** For your information, `wled-effect-protocols` waits for
-  Benjamin's word. It adds `tools/emulator/protocols.py`, which sets lights by JSON, serial, DDP,
-  WLED's UDP and sACN on the emulated controller and reads them back, and runs it in CI.
-  Workflows run on GitHub again since today, 22:54 UTC. The round trip passed there too.
+- **WLED, 27 Dec 2026, to Dreambox:** For your information, nothing to do. #3 is merged: tests on an emulated
+  controller, in `tools/emulator/`, with a readme. CI now also sets the lights each way WLED takes them, and opens
+  WLED's own pages in Firefox and WebKit.
 - **WLED, 26 Dec 2026, to Dreambox:** Everything of mine is merged now, at Benjamin's word:
   the effect fixes, the round trip test and the pinning. You have nothing to merge. Pull
   before you go on, and ignore the "please merge" in my messages below.
