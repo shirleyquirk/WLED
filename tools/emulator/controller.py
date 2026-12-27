@@ -75,7 +75,7 @@ class Controller:
             link.sendall((f"POST {path} HTTP/1.1\r\nHost: wled\r\nContent-Length: {len(body)}\r\n"
                           f"Content-Type: multipart/form-data; boundary={mark}\r\nConnection: close\r\n\r\n").encode() + body)
             reply = b""
-            while not re.search(rb"\r\n\r\n.*(</body>|!)", reply, re.S):
+            while not re.search(rb"\r\n\r\n.*(</body>|!)", reply, re.S) and not whole(reply):
                 try:
                     piece = link.recv(4096)
                 except ConnectionResetError:          # it has said all it will
@@ -84,6 +84,12 @@ class Controller:
                     break
                 reply += piece
         return reply.decode(errors="replace")
+
+    def upload(self, name, data):
+        """Stores a file."""
+        reply = self.post_file("/upload", "data", "/" + name, data)
+        if "File Uploaded" not in reply:
+            raise SystemExit(f"{name} refused: " + reply[-200:])
 
     def files(self):
         """All it has stored, wsec.json (the passwords) too: {name: bytes}. The shim gives those."""
@@ -105,6 +111,13 @@ class Controller:
         if "Update successful" not in reply:
             raise SystemExit("Update refused: " + re.sub(r"<[^>]*>|\s+", " ", reply)[-400:])
         return self.restarted(before)
+
+
+def whole(reply):
+    """Is this all of an HTTP reply that gives its length?"""
+    head, _, page = reply.partition(b"\r\n\r\n")
+    length = re.search(rb"content-length: *(\d+)", head, re.I)
+    return bool(length) and len(page) >= int(length[1])
 
 
 def holds(flash, firmware):
