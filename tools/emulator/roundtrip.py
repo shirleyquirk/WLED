@@ -118,14 +118,14 @@ def next_slot(flash):
     return (max((c for c in counts if c != 0xFFFFFFFF), default=1) - 1) % 2
 
 
-def accepts(flash, before, firmware, what):
+def accepts(flash, before, firmware, what, stock=False):
     """Send a real build to a copy of this controller. It can't be started here, so look at the flash."""
     trial = flash + ".trial"
     shutil.copy(flash, trial)
     with open(firmware, "rb") as f:
         data = f.read()
     with Controller(trial) as wled:
-        reply = wled.post_file("/update", "update", os.path.basename(firmware), data)
+        reply = wled.send_firmware(os.path.basename(firmware), data, stock)
         time.sleep(0.5)
     with open(trial, "rb") as f:
         f.seek(SLOTS[next_slot(trial)])
@@ -182,11 +182,11 @@ def main():
     expect("wsec.json" in before and json.loads(before["wsec.json"]) == PASSWORDS,
            "has the passwords")
     if args.ours_bin:
-        accepts(flash, before, args.ours_bin, "takes our real firmware, whole, to start next")
+        accepts(flash, before, args.ours_bin, "takes our real firmware, whole, to start next", stock=True)
 
     print("To ours")
     with Controller(flash) as wled:
-        info = wled.update(args.ours + "/firmware.bin")
+        info = wled.update(args.ours + "/firmware.bin", stock=True)
         expect(info["ver"] and holds(flash, args.ours + "/firmware.bin"), f"updated, says it's {info['ver']}")
         time.sleep(4)
         ours_effects = wled.json("/json/effects")

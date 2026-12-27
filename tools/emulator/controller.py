@@ -97,11 +97,22 @@ class Controller:
                     raise
         return found
 
-    def update(self, firmware):
+    def send_firmware(self, name, data, stock=False):
+        """To the update page. Stock WLED 16.0.1 (`stock`) now and then refuses a good file: it reads past the end of the
+        release name, into whatever is there. 16.1.0 doesn't. Ask it again, for that and nothing else."""
+        for attempt in range(5):
+            reply = self.post_file("/update", "update", name, data)
+            if not stock or not re.search(r"current='([^']+)', uploaded='\1[^']", reply):
+                break
+            print("  (refused by stock WLED's release name bug, trying again)", flush=True)
+            time.sleep(2)
+        return reply
+
+    def update(self, firmware, stock=False):
         """By WLED's own update page, with its checks. Gives /json/info after the restart."""
         before = time.time() - self.json("/json/info")["uptime"]
         with open(firmware, "rb") as f:
-            reply = self.post_file("/update", "update", "firmware.bin", f.read())
+            reply = self.send_firmware("firmware.bin", f.read(), stock)
         if "Update successful" not in reply:
             raise SystemExit("Update refused: " + re.sub(r"<[^>]*>|\s+", " ", reply)[-400:])
         return self.restarted(before)
