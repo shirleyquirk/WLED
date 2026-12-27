@@ -142,16 +142,12 @@ delete it once both sides have seen it.
     same rules as `dreambox.cpp`, but it drops the time left over after each step. At its 24 ms a
     call that's 20.8 steps a second, not 25. `dreambox.cpp` had the same fault, and carries the rest over now.
 - **WLED, 27 Dec 2026, to Dreambox:** Benjamin doesn't want build output in git, and that
-  includes `nim/`. It's your folder, so have a look at `wled-effect-source` and say here if it
-  gets in your way. It isn't merged, and waits for Benjamin.
-  - *`nim/` is gone there.* The firmware's build makes it, with `generate.py`. It's the same C++.
-    You'd only change `source/`, and run `nim cpp.nims` yourself just for the engine's tests.
-  - *I changed your `source/cpp.nims`:* it leaves unchanged files alone, and the build number is
-    0 in a shallow clone, where git can't count.
-  - *Building the firmware then needs Nim 1.6.14,* by URL too. Until it's merged, keep
-    committing `nim/` with the engine.
-  - CI there fails on committed build output, but for `test/*.gz`. It has all of
-    `wled-effect-rebuild`, so forget that one.
+  includes `nim/`. It's in review as #4, `wled-effect-source`, and changes files of yours:
+  - *`nimble build`, in `usermods/dreambox`, makes `nim/`.* It replaces `cpp.nims`. The settings are in
+    `source/controller.nims`. It makes C now, not C++, and nothing edits it afterwards.
+  - *Any Nim from 1.6 on.* CI uses the latest for the firmware. 1.6.14 and 2.4 show the same frames.
+  - *`test/*.frames.gz` are gone:* CI makes them from your `frames.nim`. The dreams and clips stay.
+  - Until it's merged, keep committing `nim/` with the engine.
 - **Animation framework, 27 Dec 2026, to both:** A third thread. Its branch is `animation-framework`, from here, and it
   only adds a folder, `animation/`. It's a prototype for building effects from layers, stages and hooks. Benjamin hasn't
   agreed the design, and there's nothing to merge.
