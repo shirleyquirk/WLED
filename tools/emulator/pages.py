@@ -29,6 +29,8 @@ def main(flash):
                     [BROWSER, "--headless", *AS_ROOT, *ONLY_WLED, f"--user-data-dir={folder}/browser",
                      "--enable-logging=stderr", "--virtual-time-budget=4000", "--timeout=9000", "--dump-dom",
                      f"http://127.0.0.1:{wled.port}/{page}"], capture_output=True, text=True, timeout=60)
+                if shown.returncode:
+                    raise SystemExit(f"{BROWSER} failed:\n{shown.stderr[-3000:]}")
                 wrong = re.findall(r'CONSOLE.*?"(.*Uncaught.*?)"', shown.stderr)
                 if len(shown.stdout) < 500:
                     wrong.append("nearly empty")

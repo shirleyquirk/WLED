@@ -4,7 +4,6 @@ Builds WLED from source and runs it in Espressif's QEMU, to test it without a bo
 Needs PlatformIO, Go 1.26 or newer for the web pages, and QEMU's libraries. No npm.
 
     git submodule update --init
-    pip install -r requirements.txt
 
     # QEMU: the version and checksum that .github/workflows/dreambox.yml uses
     sudo apt-get install libslirp0 libsdl2-2.0-0 libpixman-1-0
