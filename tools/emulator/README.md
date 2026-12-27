@@ -20,7 +20,7 @@ Needs PlatformIO, Go 1.26 or newer for the web pages, and QEMU's libraries. No n
 |---|---|---|---|
 | `protocols.py` | Sets lights by JSON, serial, DDP, WLED's UDP and sACN, and reads them back | | yes |
 | `roundtrip.py` | Stock to ours and back, with every setting kept | two builds | yes |
-| `pages.py` | Opens WLED's pages in a browser, and fails if a script on one does | Chromium of some kind, such as `chrome-headless-shell` | no |
+| `pages.py` | Opens WLED's pages in a browser, and fails if a script on one does | Playwright | yes |
 | `traffic.py` | Counts WLED's network traffic. It measures, and can't fail | | no |
 
 `controller.py` is what they share: an emulated controller whose flash is a file. `shim/` is built into

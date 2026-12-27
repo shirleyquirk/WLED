@@ -142,6 +142,12 @@ jobs:
       - name: Set the lights each way WLED takes them
         run: QEMU=$PWD/qemu/bin/qemu-system-xtensa python3 ours/tools/emulator/protocols.py built/ours/flash.bin
 
+      - name: Open WLED's pages in Firefox and WebKit
+        run: |
+          pip install -q --require-hashes -r ours/usermods/dreambox/test/page/requirements.txt
+          python3 -m playwright install --with-deps firefox webkit
+          QEMU=$PWD/qemu/bin/qemu-system-xtensa python3 ours/tools/emulator/pages.py built/ours/flash.bin firefox webkit
+
       - name: There and back
         run: |
           gunzip -k ours/usermods/dreambox/test/plain.*.gz

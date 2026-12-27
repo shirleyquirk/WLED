@@ -1,50 +1,59 @@
 #!/usr/bin/env python3
 """Opens WLED's own web pages in a browser, and fails if a script on one does. For after changing tools/webui.
 
-    pages.py FLASH.BIN        (from build.sh; it's copied first, not changed)
+    pages.py FLASH.BIN [chromium|firefox|webkit ...]        (chromium if none is named)
 
-BROWSER names the browser, which has to be a Chromium of some kind. If not set, it's the first of
-chrome-headless-shell (the smallest), chromium and google-chrome that's installed.
-It only loads the pages; it presses nothing. Run it as an ordinary user: Chromium won't start as root.
+FLASH.BIN is from build.sh, and is copied first, not changed. It only loads the pages; it presses nothing.
+Needs Playwright: usermods/dreambox/test/page/requirements.txt, then `playwright install` with the browsers' names.
 """
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, sys, tempfile
+from playwright.sync_api import TimeoutError, sync_playwright
 from controller import Controller
 
-BROWSER = os.environ.get("BROWSER") or next(filter(shutil.which, ("chrome-headless-shell", "chromium", "google-chrome")), None)
-# Some of the pages fetch scripts and pictures from other sites. This sends all of that to a proxy that isn't there,
-# so only WLED's own are run: Chromium never uses a proxy for this computer's own addresses.
-ONLY_WLED = "--proxy-server=127.0.0.1:1"
-PAGES = ["?sliders", "settings", "settings/wifi", "settings/leds", "settings/2D", "settings/ui", "settings/sync",
+PAGES = ["", "?sliders", "settings", "settings/wifi", "settings/leds", "settings/2D", "settings/ui", "settings/sync",
          "settings/time", "settings/sec", "settings/um", "update", "edit", "cpal.htm"]
 
 
-def main(flash):
+def check(context, site, path, effects):
+    """Opens one page. Gives a list of what's wrong with it."""
+    wrong = []
+    page = context.new_page()
+    page.on("pageerror", lambda error: wrong.append(str(error)))
+    reply = page.goto(site + path, wait_until="networkidle")
+    if not reply.ok:
+        wrong.append(f"HTTP {reply.status}")
+    if path == "?sliders":                            # the main page; a new controller shows a welcome at / instead
+        rows = page.locator("#fxlist .lstI")          # it asks for these once it has loaded
+        try:
+            rows.nth(effects - 1).wait_for(state="attached", timeout=15000)
+        except TimeoutError:
+            pass
+        if rows.count() != effects:
+            wrong.append(f"it lists {rows.count()} effects of {effects}")
+    page.close()
+    return wrong
+
+
+def main(flash, browsers):
     failed = 0
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
         with Controller(shutil.copy(flash, os.path.join(folder, "flash.bin"))) as wled:
-            effects = [e for e in wled.json("/json/effects") if "RSVD" not in e]
-            for page in PAGES:
-                shown = subprocess.run(
-                    [BROWSER, "--headless", ONLY_WLED, f"--user-data-dir={folder}/browser",
-                     "--enable-logging=stderr", "--virtual-time-budget=4000", "--timeout=9000", "--dump-dom",
-                     f"http://127.0.0.1:{wled.port}/{page}"], capture_output=True, text=True, timeout=60)
-                if shown.returncode:
-                    raise SystemExit(f"{BROWSER} failed:\n{shown.stderr[-3000:]}")
-                wrong = re.findall(r'CONSOLE.*?"(.*Uncaught.*?)"', shown.stderr)
-                if len(shown.stdout) < 500:
-                    wrong.append("nearly empty")
-                if page == "?sliders":
-                    listed = len(set(re.findall(r'onclick="setFX\((\d+)\)"', shown.stdout)))
-                    if listed != len(effects):
-                        wrong.append(f"it lists {listed} effects of {len(effects)}")
-                failed += bool(wrong)
-                print("FAIL" if wrong else "ok  ", "/" + page, *wrong[:3], flush=True)
+            site = f"http://127.0.0.1:{wled.port}/"
+            effects = sum("RSVD" not in name for name in wled.json("/json/effects"))
+            for name in browsers:
+                browser = getattr(playwright, name).launch(chromium_sandbox=True)      # Playwright turns it off if not told
+                context = browser.new_context()
+                # Some of the pages fetch scripts and pictures from other sites. Only WLED's own are to be tested.
+                context.route(lambda url: not url.startswith(site), lambda route: route.abort())
+                for path in PAGES:
+                    wrong = check(context, site, path, effects)
+                    failed += bool(wrong)
+                    print("FAIL" if wrong else "ok  ", name, "/" + path, *wrong[:3], flush=True)
+                browser.close()
     return failed
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) < 2:
         raise SystemExit(__doc__)
-    if not BROWSER:
-        raise SystemExit("No browser found. Set BROWSER.")
-    sys.exit(1 if main(sys.argv[1]) else 0)
+    sys.exit(1 if main(sys.argv[1], sys.argv[2:] or ["chromium"]) else 0)
