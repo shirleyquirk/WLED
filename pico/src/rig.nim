@@ -8,8 +8,8 @@ import pull except Text
 {.push raises: [].}
 
 const
-  buildHost = "raw.githubusercontent.com"
-  buildPath = "/shirleyquirk/WLED/rig-builds/"
+  buildHost = "github.com"
+  buildPath = "/shirleyquirk/WLED/releases/download/rig-latest/"
   toolList = block:
     var s = ""
     for c in staticRead("tools.json"):
@@ -55,6 +55,9 @@ var
   retryAfter = 1000'u32
   scratch {.align: 4.}: array[maxPulses, uint32]   ## capture words, a log, or a piece of a build
   problem: Text[200]          ## why something failed
+  header: Text[2000]          ## one line of GitHub's answer
+  fileHost: Text[80]          ## where GitHub keeps the build, ending in a zero byte
+  filePath: Text[2000]
   asking: Asking
   line: Text[130]
 
@@ -517,49 +520,94 @@ proc rest(ms: uint32) =
     service()
     if since(t) >= ms: return
 
-proc openBuild(name: openArray[char]; size: var uint32): bool =
-  ## Asks for a build and reads up to where its bytes start.
-  hal_net_open(1, buildHost)
+func startsWith(line, name: openArray[char]): bool =
+  ## name is in small letters; header names come in either.
+  if line.len < name.len: return false
+  for i in 0 ..< name.len:
+    if (if line[i] in 'A' .. 'Z': char(ord(line[i]) + 32) else: line[i]) != name[i]: return false
+  true
+
+proc keepAddress(url: openArray[char]): bool =
+  ## GitHub sends a release's files from another host of its own, and no other will do.
+  const (scheme, owner) = ("https://", ".githubusercontent.com")
+  if not startsWith(url, scheme): return false
+  var slash = scheme.len
+  while slash < url.len and url[slash] in {'a' .. 'z', '0' .. '9', '-', '.'}: inc slash
+  if slash == url.len or url[slash] != '/' or slash - scheme.len <= owner.len or
+    not equal(toOpenArray(url, slash - owner.len, slash - 1), owner): return false
+  fileHost.clear()
+  fileHost.add toOpenArray(url, scheme.len, slash - 1)
+  fileHost.add '\0'
+  filePath.clear()
+  for i in slash ..< url.len:
+    if url[i] notin '!' .. '~': return false
+    filePath.add url[i]
+  not (fileHost.full or filePath.full)
+
+proc get(host: cstring; path, name: openArray[char]; size: var uint32): int =
+  ## Asks for a file and reads up to where its bytes start. Gives the HTTP status,
+  ## or 0 with the problem set.
+  hal_net_open(1, host)
   var t = hal_ms()
   while hal_net_state(1) == NET_OPENING:
-    if since(t) > 30_000: return no "could not reach GitHub"
+    if since(t) > 30_000: break
     rest(1)
-  if hal_net_state(1) != NET_OPEN: return no "could not reach GitHub"
-  var ask: Text[400]
-  ask.add "GET "
-  ask.add buildPath
-  ask.add name
-  ask.add " HTTP/1.1\r\nHost: "
-  ask.add buildHost
-  ask.add "\r\nUser-Agent: rig\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
-  if not writeAll(1, ask.d[0].addr, ask.n): return no "lost GitHub"
-  # One header line at a time.
-  var
-    head: Text[200]
-    lines = 0
+  template failed(why: string) =
+    discard no why
+    return 0
+  proc send(s: openArray[char]): bool = writeAll(1, s[0].unsafeAddr, s.len)
+  if hal_net_state(1) != NET_OPEN: failed "could not reach GitHub"
+  if not (send("GET ") and send(path) and (name.len == 0 or send(name)) and
+      send(" HTTP/1.1\r\nHost: ") and send(toOpenArray(host, 0, host.len - 1)) and
+      send("\r\nUser-Agent: rig\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")):
+    failed "lost GitHub"
+  var lines = 0
   size = 0
+  header.clear()
   t = hal_ms()
   while true:
     var c: char
     if hal_net_read(1, c.addr, 1) != 1:
-      if hal_net_state(1) == NET_CLOSED or since(t) > 30_000: return no "lost GitHub"
+      if hal_net_state(1) == NET_CLOSED or since(t) > 30_000: failed "lost GitHub"
       rest(1)
       continue
     if c == '\r': continue
     if c != '\n':
-      if head.n < 200: head.add(if c in 'A' .. 'Z': char(ord(c) + 32) else: c)
+      header.add c
       continue
-    if lines == 0 and find(head.view, " 200") != 8: return no "GitHub has no such build"
-    if head.n == 0: break
-    const lengthKey = "content-length: "
-    if head.n > lengthKey.len and equal(toOpenArray(head.d, 0, lengthKey.len - 1), lengthKey):
-      for i in lengthKey.len ..< head.n:
-        if head.d[i] notin '0' .. '9' or size > 100_000_000: return no "bad answer from GitHub"
-        size = size * 10 + uint32(ord(head.d[i]) - ord('0'))
-    head.clear()
+    if header.n == 0: return
+    if lines == 0:
+      if header.n < 12: failed "bad answer from GitHub"
+      for i in 9 .. 11:
+        if header.d[i] notin '0' .. '9': failed "bad answer from GitHub"
+        result = result * 10 + ord(header.d[i]) - ord('0')
+    const (lengthKey, locationKey) = ("content-length: ", "location: ")
+    if startsWith(header.view, lengthKey):
+      for i in lengthKey.len ..< header.n:
+        if header.d[i] notin '0' .. '9' or size > 100_000_000: failed "bad answer from GitHub"
+        size = size * 10 + uint32(ord(header.d[i]) - ord('0'))
+    elif result == 302 and startsWith(header.view, locationKey):
+      if header.full or not keepAddress(toOpenArray(header.d, locationKey.len, header.n - 1)):
+        failed "GitHub pointed to an address I don't accept"
+    header.clear()
     inc lines
-    if lines > 100: return no "bad answer from GitHub"
+    if lines > 100: failed "bad answer from GitHub"
+
+proc openBuild(size: var uint32): bool =
+  ## Opens the file that findBuild found.
+  let status = get(cast[cstring](fileHost.d[0].addr), filePath.view, "", size)
+  if status == 0: return false
+  if status != 200: return no "GitHub did not send the build"
   if size < 0x1020 or size > 16 * 1024 * 1024: return no "the build has a strange size"
+  true
+
+proc findBuild(name: openArray[char]): bool =
+  fileHost.clear()
+  var size: uint32
+  let status = get(buildHost, buildPath, name, size)
+  hal_net_close(1)
+  if status == 0: return false
+  if status != 302 or fileHost.n == 0: return no "GitHub has no such build"
   true
 
 proc readBuild(at, n: int): bool =
@@ -584,7 +632,7 @@ proc doFlash(l: var Loader; size: var uint32): bool =
     board = a.board.cint
     name = a.build.view
   # First time through: check the whole file before the board is touched.
-  if not openBuild(name.view, size): return false
+  if not findBuild(name.view) or not openBuild(size): return false
   var
     sha, md: Hash
     digest: array[32, byte]
@@ -620,7 +668,7 @@ proc doFlash(l: var Loader; size: var uint32): bool =
     return false
   if not l.speedUp(board): return no "the board stopped answering"
   # Second time through: write it. The MD5 at the end compares it with the first.
-  if not openBuild(name.view, size): return false
+  if not openBuild(size): return false
   if not l.beginWrite(at, size): return no "erasing failed; the board may need flashing again"
   done = 0
   var number = 0'u32

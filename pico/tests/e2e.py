@@ -77,9 +77,17 @@ class Board:
 
 
 class Builds(http.server.BaseHTTPRequestHandler):
-    files, cut = {}, 0
+    """github.com, which sends the rig on to another host, and that host."""
+    files, cut, elsewhere, signature = {}, 0, {}, '?sig=' + 'Ab%2F' * 200
     def do_GET(self):
-        d = self.files.get(self.path.removeprefix('/shirleyquirk/WLED/rig-builds/'))
+        host, name = self.headers['Host'], self.path.rpartition('/')[2]
+        self.protocol_version = 'HTTP/1.1'
+        if host == 'github.com' and self.path == '/shirleyquirk/WLED/releases/download/rig-latest/' + name and name in {**self.files, **self.elsewhere}:
+            self.send_response(302)
+            self.send_header('Location', self.elsewhere.get(name) or f'https://release-assets.githubusercontent.com/x/{name}{self.signature}')
+            self.send_header('Content-Length', '0')
+            return self.end_headers()
+        d = self.files.get(name.removesuffix(self.signature)) if host == 'release-assets.githubusercontent.com' and self.path.endswith(self.signature) else None
         self.send_response(200 if d else 404)
         self.send_header('Content-Length', str(len(d or b'')))
         self.end_headers()
@@ -118,6 +126,8 @@ try:
     sha = hashlib.sha256(data).hexdigest()
     other = bytearray(data); other[0x100c] = 9
     Builds.files = {'good.bin': data, 's3.bin': bytes(other), 'app.bin': data[0x10000:]}
+    Builds.elsewhere = {'evil.bin': 'https://example.com/x', 'evil2.bin': 'https://evilgithubusercontent.com/x', 'evil3.bin': 'https://a.githubusercontent.com:81/x',
+                        'plain.bin': 'http://release-assets.githubusercontent.com/x', 'long.bin': 'https://a.githubusercontent.com/' + 'x' * 3000}
     web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Builds)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     open(f'{tmp}/flash.img', 'wb').write(b'\xff' * 0x400000)
@@ -179,7 +189,7 @@ try:
     check('boards listed', ok and [b['powered'] for b in r['boards']] == [True] + [False] * 4 and r['busy'] == '', r)
     f = dict(board=0, build='good.bin', sha256=sha, part='full')
     for name, change in {'path in a build name': {'build': '../good.bin'}, 'line break in a build name': {'build': 'a\r\nb'},
-                         'long build name': {'build': 'a' * 101}, 'no such build': {'build': 'none.bin'},
+                         'long build name': {'build': 'a' * 101}, 'no such build': {'build': 'none.bin'}, **{'sent to ' + n: {'build': n} for n in Builds.elsewhere},
                          'wrong hash': {'sha256': '0' * 64}, 'no such board': {'board': 5}, 'negative board': {'board': -1},
                          'other chip': {'build': 's3.bin', 'sha256': hashlib.sha256(other).hexdigest()},
                          'silent board': {'board': 3}, 'not an app': {'part': 'app'},

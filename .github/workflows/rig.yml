@@ -17,8 +17,8 @@ env:
   # Cloudflare's own runtime. Only the archive is fetched; npm is not run.
   WORKERD_URL: https://registry.npmjs.org/@cloudflare/workerd-linux-64/-/workerd-linux-64-1.20261223.1.tgz
   WORKERD_SHA512: cc9553ac5cb42a95581efde7c623b01d5807b3a6b8ecf14f876205a1060348729576a0665901d8425e194af0da1226b4a11fc493802ff184c865145ab67e475c
-  IMAGE_URL: https://raw.githubusercontent.com/shirleyquirk/WLED/rig-builds/nim-proof-esp32.bin
-  IMAGE_SHA256: 312fb7f95a9120faee9e49710fc56a08a28aacdf1ab126f08f7faae7c7a2bdce
+  # Espressif's own ESP-IDF 5.5.7 image, with its compiler
+  IDF_IMAGE: espressif/idf@sha256:aa17bee083eb2dddc80b9e42303da1b37c2339cec539fcb38ebf32c5c3e5cafe
 
 jobs:
   test:
@@ -46,7 +46,23 @@ jobs:
           git checkout -q FETCH_HEAD
           sh build_all.sh
 
-      - name: Build the firmware
+      - name: JSON library
+        working-directory: json
+        run: |
+          ~/nim/bin/nim c -r -d:release --hints:off -o:/tmp/test_read test_read.nim
+          ~/nim/bin/nim c -r -d:release --hints:off -o:/tmp/test_write test_write.nim
+
+      - name: Pacifica against WLED's own C++
+        run: ~/nim/bin/nim c -r -d:release --mm:arc --hints:off --passL:-lstdc++ -o:/tmp/test_pacifica esp32/proof/test_pacifica.nim
+
+      - name: Build the ESP32 test firmwares
+        run: |
+          mkdir /tmp/esp32
+          docker run --rm -v "$PWD:/src:ro" -v "$HOME/nim:/nim:ro" -v /tmp/esp32:/out -e NIM=/nim "$IDF_IMAGE" \
+            sh -c 'for app in proof errors; do /src/esp32/build.sh $app /out/$app || exit 1; done'
+          sudo chown -R "$USER" /tmp/esp32
+
+      - name: Build the Pico W firmware
         run: |
           fetch() { git init -q $1 && git -C $1 fetch -q --depth 1 https://github.com/raspberrypi/$2 $3 && git -C $1 checkout -q FETCH_HEAD; }
           fetch ~/pico-sdk pico-sdk $PICO_SDK_COMMIT
@@ -58,23 +74,57 @@ jobs:
           pico/build.sh /tmp/pico
           sha256sum /tmp/pico/rig.uf2
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
-        with:
-          name: rig.uf2
-          path: /tmp/pico/rig.uf2
-
       - name: Which servers it trusts
         run: PICO_SDK_PATH=~/pico-sdk pico/tests/tls.sh
 
-      - name: Whole rig against an emulated ESP32
+      - name: Get the emulator and Cloudflare's runtime
         run: |
           curl -fsSL -o /tmp/qemu.txz "$QEMU_URL"
           curl -fsSL -o /tmp/workerd.tgz "$WORKERD_URL"
-          curl -fsSL -o /tmp/image.bin "$IMAGE_URL"
           echo "$QEMU_SHA256  /tmp/qemu.txz" | sha256sum -c
-          echo "$IMAGE_SHA256  /tmp/image.bin" | sha256sum -c
           echo "$WORKERD_SHA512  /tmp/workerd.tgz" | sha512sum -c
           mkdir /tmp/workerd && tar xf /tmp/workerd.tgz -C /tmp/workerd --strip-components 1
           mkdir /tmp/qemu && tar xf /tmp/qemu.txz -C /tmp/qemu --strip-components 1
+          echo "QEMU=/tmp/qemu/bin/qemu-system-xtensa" >> "$GITHUB_ENV"
+
+      - name: ESP32 test firmwares in the emulator
+        run: |
+          python3 esp32/proof/check.py /tmp/esp32/proof
+          python3 esp32/errors/check.py /tmp/esp32/errors
+          python3 esp32/budget.py /tmp/esp32/proof esp32/budget.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Whole rig against an emulated ESP32
+        run: |
           PATH=~/nim/bin:$PATH PICO_SDK_PATH=~/pico-sdk pico/tests/build_host.sh /tmp/rig
-          python3 pico/tests/e2e.py /tmp/rig /tmp/workerd/bin/workerd /tmp/qemu/bin/qemu-system-xtensa /tmp/pico/pioasm/pioasm /tmp/image.bin READY
+          python3 pico/tests/e2e.py /tmp/rig /tmp/workerd/bin/workerd $QEMU /tmp/pico/pioasm/pioasm /tmp/esp32/proof/full.bin READY
+
+      - name: Collect what gets published
+        run: |
+          mkdir /tmp/files && cp /tmp/pico/rig.uf2 /tmp/files/ && cp /tmp/esp32/proof/full.bin /tmp/files/nim-proof-esp32.bin
+          cd /tmp/files && sha256sum * | tee SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: files
+          path: /tmp/files
+
+  # The rig downloads builds from this release, and so do people. Nothing built is in git.
+  publish:
+    needs: test
+    if: github.ref == 'refs/heads/nim-rig'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: publish
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: files
+          path: files
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete rig-latest --yes --cleanup-tag || true
+          gh release create rig-latest files/* --target "$GITHUB_SHA" --prerelease --title "LED test rig, latest build" \
+            --notes "Built by GitHub Actions from $GITHUB_SHA on the nim-rig branch, and replaced by each new build. Not WLED: see that branch's README."

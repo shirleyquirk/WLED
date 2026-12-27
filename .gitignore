@@ -1,2 +1,2 @@
-rig.json
-/build/
+__pycache__/
+build/

@@ -124,10 +124,13 @@ proc beginWrite*(l: var Loader; at, size: uint32): bool =
 
 proc writeBlock*(l: var Loader; number: uint32; data: openArray[byte]): bool =
   ## A byte lost on the wire makes the chip refuse the block, or wait for the
-  ## rest of it. Sending it again settles both.
-  for _ in 0 ..< 3:
+  ## rest of it. So end that message and let the answers to it pass, then send
+  ## the block again.
+  for _ in 0 ..< 5:
     if l.command(3, [uint32(data.len), number, 0, 0], data): return true
-    l.drop(50)
+    var edge = 0xC0'u8
+    hal_uart_write(edge.addr, 1)
+    l.drop(200)
   false
 
 proc md5Matches*(l: var Loader; at, size: uint32; md5: array[16, byte]): bool =

@@ -12,7 +12,7 @@ and no way to send it a command:
 | Action | What it does |
 |---|---|
 | `list_boards` | The five places for a board, and which have a powered board in them |
-| `flash` | Downloads a published build, checks its SHA-256 and chip, writes it and verifies it |
+| `flash` | Downloads a build from this repository's [`rig-latest` release](https://github.com/shirleyquirk/WLED/releases/tag/rig-latest), checks its SHA-256 and chip, writes it and verifies it |
 | `serial` | Reads a board's log; can restart the board and send it text first |
 | `capture_leds` | Times and decodes the WS28xx signal: frames, lights, colours |
 
@@ -53,7 +53,7 @@ The Pico is set up over USB, which needs a computer for about ten minutes. The r
 works from a phone.
 
 1. Hold the Pico's BOOTSEL button while plugging it in. It appears as a drive. Copy
-   [rig.uf2](https://raw.githubusercontent.com/shirleyquirk/WLED/rig-builds/rig.uf2) to it.
+   [rig.uf2](https://github.com/shirleyquirk/WLED/releases/download/rig-latest/rig.uf2) to it.
 2. Open its console: `screen /dev/tty.usbmodem*` on a Mac, `screen /dev/ttyACM0` on Linux,
    or PuTTY on its COM port on Windows. Press Enter for the list of commands.
 3. Type `wifi` and answer the two questions. The Pico W only does 2.4 GHz. Use a guest
@@ -89,7 +89,8 @@ reach that Cloudflare account and the new repository, and nothing at home.
 - **Whoever holds the Pico can read its flash**, which has the WiFi password and the rig's
   key, though not Claude's.
 - **Boards can lie.** Treat their logs as data.
-- Anyone who can push to this repository can choose what runs on the test boards. Keep
+- Anyone who can push to this repository or change its releases can choose what runs on
+  the test boards. Keep
   the boards off your home WiFi.
 
 If a key leaks or the Pico is lost: `keys` makes new ones. Put the hashes in the Worker's
@@ -103,6 +104,13 @@ settings and the new key in the connector.
 | `pico/src/` | The rig, in Nim, with nothing from Nim's package manager. `hal.h` is all it needs from the machine |
 | `pico/board/` | The Pico W underneath it: WiFi, TLS, pins, and the program that times LED pulses |
 | `pico/build.sh` | Builds `rig.uf2` with Raspberry Pi's pico-sdk 2.3.1 |
+| `json/` | The JSON library the rig uses: one file, `pull.nim`, and its tests |
+| `esp32/` | Nim test firmwares for the ESP32, one of which the rig's tests flash. See its [README](esp32/README.md) |
+
+Nothing built is in git. Each push to this branch makes GitHub Actions
+(`.github/workflows/rig.yml`) build everything, run every test, and only if all pass
+replace the files of the `rig-latest` release. [HANDOFF.md](HANDOFF.md) says where the
+work stands.
 
 `pico/tests/e2e.py` sends real requests through the real Worker, on Cloudflare's own
 runtime, to the rig's own code built for a computer. That flashes Espressif's emulated
