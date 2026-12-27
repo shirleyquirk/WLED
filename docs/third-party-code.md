@@ -31,6 +31,12 @@ nothing in the parts we use opens a connection or starts a program. The npm list
 **To update minify**, read the changes between the two tags, move both submodules to the same release, update `go.mod`,
 and open WLED's pages in a browser.
 
+## Nim
+
+The Dreambox effect's engine is written in Nim. `usermods/dreambox/dreambox.nimble` says which versions will do. CI uses
+the latest from nim-lang.org. The engine needs no packages today. Nimble's are welcome, like Python's: look at who
+makes one and what it does first, as with anything else here.
+
 ## What's pinned
 
 Pinned on 26 Dec 2026, to what was in use that day. `dreambox.yml` fails if an action or a library in `platformio.ini`

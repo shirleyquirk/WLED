@@ -41,7 +41,7 @@ Change any of these on one side and the other breaks, so agree it here first.
    `/json/info`, `/json/state`, `/json/effects`, `/edit?func=list`, `/upload`, and DDP over
    the `/ws` WebSocket. It finds the effects by name: "Dreambox" and "Image".
 
-`nim/` is never edited by hand. Change `source/`, then `nim cpp.nims`, and commit both.
+`nim/` is never edited by hand or committed. Change `source/`, then `nimble build`.
 
 ## Building and testing
 
@@ -50,7 +50,7 @@ No npm: see `/docs/third-party-code.md`. Run `git submodule update --init` first
 Nim 1.6.14; Node on its own, and Go 1.26, for the page; `pip install --require-hashes -r test/page/requirements.txt` for its tests.
 
     cd source && nim build.nims          # the page: index.html, goes to /edit as dreambox.htm
-    cd source && nim cpp.nims            # nim/, for the firmware
+    nimble build                         # nim/, for the firmware
     cd test/page && python3 test_page.py ../../source/index.html chromium
                                          # and test_send, test_loops, test_speed, test_pairs
 
@@ -117,8 +117,6 @@ and what's next. In short:
       blending in `stage.nim`. The C functions shouldn't need to change, except that
       `dreamNeeds` may ask for more. WLED's side would flash and measure first: see its
       messages.
-- [ ] For your information: on `wled-effect-rebuild`, CI fails if `nim/` isn't what `source/`
-      makes (`test/generated.py`). It matches today. So commit `nim/` with each change to the engine.
 - [ ] The rest is under "To do" in `source/NOTES.md`.
 
 ### The split
