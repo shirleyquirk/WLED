@@ -1,0 +1,7 @@
+out/
+page/tree.js
+gifs/
+bench/build/
+bench/tools/
+bench/sdkconfig
+bench/build.log

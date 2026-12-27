@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Tree effects preview</title>
+<meta name="claude:search" content="A live patch editor for a surveyed Christmas tree of 812 LED lights, seen from above. A row of pictures shows the canvas after every stage. Stack any number of layers, and in each add, remove and reorder stages: trail, resolution, dither and spots. A meter estimates the load on an ESP32. Any slider can be moved by an LFO or by touch, and a video from the device can be the picture. A dark page with a row of glowing squares, like a video synth or shader playground.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#16231a;color:#e9f0e4;font:16px/1.45 Figtree,system-ui,sans-serif}
+#stage{position:sticky;top:0;background:#0b120d;z-index:2;padding:0 8px 8px}
+header{display:flex;align-items:center;justify-content:space-between;height:48px;padding:0 8px}
+h1{margin:0;font-size:18px;font-weight:600}
+#panes{--s:min(calc(50vw - 11px),27svh);display:flex;gap:6px}
+#strip{display:flex;gap:6px;overflow-x:auto;flex:1;scrollbar-width:none}
+.pane{padding:0;display:block;position:relative;flex:none;background:#000;border-radius:6px;overflow:hidden;width:var(--s);height:var(--s);min-height:0}
+.pane canvas{width:100%;height:100%;display:block}
+.pane span{position:absolute;left:0;bottom:0;padding:1px 7px 2px;font-size:14px;background:#0b120dd9;border-radius:0 6px 0 0}
+.px canvas{image-rendering:pixelated}
+#lit{touch-action:none}
+#panes.one{--s:min(calc(100vw - 16px),52svh);justify-content:center}
+#panes.one .pane:not(.big),#panes.one:not(:has(#strip .big)) #strip{display:none}
+#panes.one #strip{justify-content:center}
+#cost{font-size:14px;padding:6px 8px 0}
+.head{display:flex;align-items:center;gap:6px}
+.head h2{flex:1}
+.head button{min-width:44px;justify-content:center}
+form{padding:14px 16px 40px;display:grid;gap:14px}
+h2{font-size:17px;margin:0;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+section{display:grid;gap:4px;border-top:1px solid #2f4737;padding-top:12px}
+button,select,.pick span,.file{min-height:44px;padding:0 14px;border-radius:22px;border:0;background:#24382a;color:inherit;font:inherit;display:inline-flex;align-items:center;cursor:pointer}
+select{border-radius:10px;padding:0 8px;width:100%}
+.pick{position:relative;display:inline-flex}
+.pick input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.pick input:checked+span{background:#f2d16b;color:#1a1804;font-weight:600}
+:is(.pick input:focus-visible+span,button:focus-visible,select:focus-visible,input[type=range]:focus-visible,.file:focus-within){outline:3px solid #fff;outline-offset:2px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.two label{display:grid;gap:2px;font-size:14px}
+.row{display:grid;grid-template-columns:82px minmax(0,1fr) 92px;align-items:center;gap:8px}
+.row select{font-size:16px;min-height:40px}
+.deep{color:#f2d16b}
+input[type=range]{width:100%;height:40px;margin:0;accent-color:#f2d16b;background:none}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+p{margin:0;max-width:60ch}
+[hidden]{display:none!important}
+@media(min-width:900px){body{display:grid;grid-template-columns:minmax(0,1fr) 420px}#stage{height:100vh}#panes{--s:min(calc(100vw - 452px),calc(50vh - 48px));flex-direction:column;align-items:center}#strip{flex:none;max-width:calc(100vw - 440px)}#panes.one{--s:min(calc(100vw - 440px),calc(100vh - 90px))}}
+</style></head><body>
+<div id="stage"><header><h1>Tree effects, from above</h1><button id="pause" type="button">Pause</button></header>
+<div id="panes"><button type="button" class="pane" id="lit"><canvas width="600" height="600"></canvas><span>LEDs</span></button><div id="strip"></div></div><div id="cost"></div></div>
+<form id="f">
+<div class="chips" id="patches" role="radiogroup" aria-label="Patch"></div>
+<div class="chips"><div class="chips" id="layers" role="radiogroup" aria-label="Layer" style="display:contents"></div><button type="button" id="more">Add layer</button></div>
+<p>Swipe the pictures to see each stage of the chosen layer. White specks are where the LEDs look. Tap a picture to enlarge it.</p>
+<label class="pick" style="justify-self:start"><input type="checkbox" id="alone"><span>LEDs show only this layer</span></label>
+<div class="row"><label for="wide">Canvas</label><input id="wide" type="range" min="4" max="32" step="1"><output id="wideo"></output></div>
+<div id="layer" style="display:grid;gap:14px"></div>
+<section><h2>What moves the sliders</h2><div id="lfos"></div><p>Set any slider to LFO 1, LFO 2 or Touch, then choose how far it moves. Touch follows your finger on the LEDs.</p></section>
+</form>
+<script src="tree.js"></script>
+<script>{
+const $=i=>document.getElementById(i),n=treeStart(),patches=treePatches().split(',').filter(Boolean),
+ S=['Nothing','Flat colour','Sea','Comet','Twinkle','Ripples','Aurora','Fire','Video'],P=['Sea','Embers','Party','Warm white'],D=['None','Pattern','Diffused'],
+ B=['Over','Add','Multiply','Lighten','Cut out'],V=['–','LFO 1','LFO 2','Touch ↔','Touch ↕'],
+ K=['Trail','Resolution','Dither','Spots'],KH=[['Length','Grow','Swirl'],['Cells'],['Shades'],['Size','Softness','By light']],
+ one=['','Colour','Swell','Tail','Busy','Width','Size','Fuel',''],two=['','','Foam','Turns','Glow','Reach','Contrast','Cooling',''];
+const lit=$('lit'),lx=lit.firstChild.getContext('2d'),tiny=document.createElement('canvas'),tx=tiny.getContext('2d',{willReadFrequently:true}),
+ fine=document.createElement('canvas'),fx=fine.getContext('2d'),fimg=fx.createImageData(60,60);
+fine.width=fine.height=60;
+const order=[...Array(n).keys()].sort((a,b)=>treeLights[3*a+1]-treeLights[3*b+1]);
+let paused=matchMedia('(prefers-reduced-motion:reduce)').matches,last=0,at=0,held=null,film=null,clock=0,odd=0,far=0,strip=[];
+const opts=(l,v)=>l.map((t,i)=>`<option value="${i}"${i===v?' selected':''}>${t}</option>`).join(''),
+ pick=(id,l,v)=>$(id).innerHTML=l.map((t,i)=>`<label class="pick"><input type="radio" id="${id}${i}" name="${id}" value="${i}"${i===v?' checked':''}><span>${t}</span></label>`).join(''),
+ still=()=>{if(paused)draw(0)};
+const layers=()=>pick('layers',[...Array(treeCount()).keys()].map(i=>`${i+1}. ${S[treeGet(i,0)]}`),at);
+function slider(g,k,a){
+ const id=`${g}_${k}`,lo=treeHook(at,g,k,0),hi=treeHook(at,g,k,1),by=treeHook(at,g,k,3),d=`data-g="${g}" data-h="${k}"`;
+ return`<div class="row"><label for="h${id}">${a}</label><input id="h${id}" ${d} data-w="2" type="range" min="${lo}" max="${hi}" step="${(hi-lo)/200}" value="${treeHook(at,g,k,2)}"><select aria-label="What moves ${a}" id="b${id}" ${d} data-w="3">${opts(V,by)}</select></div><div class="row deep" id="d${id}"${by?'':' hidden'}><label for="e${id}">how far</label><input id="e${id}" ${d} data-w="4" type="range" min="-1" max="1" step="0.05" value="${treeHook(at,g,k,4)}"></div>`}
+function show(){
+ if(at>=treeCount())at=Math.max(0,treeCount()-1);
+ layers();$('wide').value=treeWide();$('wideo').textContent=treeWide()+' × '+treeWide();
+ if(!treeCount()){$('layer').innerHTML='';panes();return}
+ const s=treeGet(at,0),flat=treeGet(at,3)&&s!==8,sel=(w,t,l)=>`<label for="s${w}">${t}<select id="s${w}" data-s="${w}">${opts(l,treeGet(at,w))}</select></label>`;
+ let h=`<div class="two">${sel(0,'Picture',S)}${sel(1,'Palette',P)}${s===8?'':sel(3,'Drawn on',['A canvas','The LEDs directly'])}${sel(4,'Meets below by',B)}</div>`;
+ if(s===8)h+=`<div><label class="file">Choose a video or picture<input id="file" type="file" accept="video/*,image/*"></label><p id="say" role="status">${film?'':'Showing a test pattern. Your file stays on this device.'}</p></div>`;
+ if(s&&s!==8)h+=`<section><h2>Picture</h2>${['Speed',one[s],two[s],'Colour'].map((a,k)=>a&&!(s===1&&k!==1)?slider(0,k,a):'').join('')}</section>`;
+ if(!flat){
+  for(let i=0;i<treeStages(at);i++){const k=treeKind(at,i);
+   h+=`<section><div class="head"><h2>${i+1}. ${K[k]}</h2>${i?`<button type="button" data-up="${i}" aria-label="Move ${K[k]} earlier">↑</button>`:''}<button type="button" data-drop="${i}" aria-label="Remove ${K[k]}">✕</button></div>`;
+   if(k===2)h+=`<div class="row"><label for="k${i}">Kind</label><select id="k${i}" data-k="${i}" style="grid-column:2/4">${opts(D,treeDither(at,i))}</select></div>`;
+   h+=KH[k].map((a,j)=>slider(i+1,j,a)).join('')+'</section>'}
+  h+=`<div class="chips">${K.map((t,i)=>`<button type="button" data-add="${i}">+ ${t}</button>`).join('')}</div>`;
+  h+=`<section><h2>Where the LEDs look</h2>${['Slide','Lift','Turn','Zoom','Bend'].map((a,k)=>slider(0,4+k,a)).join('')}</section>`}
+ h+=`<section><h2>Strength</h2>${slider(0,9,'Amount')}</section><button type="button" id="gone" style="justify-self:start">Remove this layer</button>`;
+ $('layer').innerHTML=h;panes()}
+function panes(){
+ const flat=!treeCount()||!treeGet(at,0)||(treeGet(at,3)&&treeGet(at,0)!==8),names=[];
+ if(!flat){names.push([S[treeGet(at,0)],1]);for(let i=0;i<treeStages(at);i++){const k=treeKind(at,i);names.push([K[k],k===3&&i===treeStages(at)-1?0:1])}}
+ $('panes').classList.remove('one');lit.classList.remove('big');
+ $('strip').innerHTML=names.map(([t,px])=>`<button type="button" class="pane${px?' px':''}"><canvas></canvas><span>${t}</span></button>`).join('')||'<p style="padding:8px">This layer has no canvas. It colours each LED directly.</p>';
+ strip=names.map(([,px],i)=>{const el=$('strip').children[i],c=el.firstChild;if(!px)c.width=c.height=600;return{el,c,x:c.getContext('2d'),px}})}
+// Thousand instructions a frame, fitted to counts from the emulated ESP32.
+const paint=[0,0,169,114,146,317,236,194,0],dots=(z,w)=>w>0?196+94*z+384*z*z:176+215*z+130*z*z;
+function cost(){
+ let t=0,m=70;
+ for(let l=0;l<treeCount();l++){const s=treeGet(l,0);if(!s)continue;
+  if(s===7)m+=6.4;
+  if(treeGet(l,3)&&s!==8){t+=56+paint[s];continue}
+  let c=treeWide()**2,round=0;t+=87+paint[s]*c/812;
+  for(let i=0;i<treeStages(l);i++){const k=treeKind(l,i),v=j=>treeHook(l,i+1,j,2),end=i===treeStages(l)-1;
+   if(k===0){t+=160*c/900;m+=14.4}
+   if(k===1){const o=Math.round(v(0))**2;t+=(60*c+45*o)/900;c=o}
+   if(k===2)t+=[228,233,265][treeDither(l,i)]*c/900;
+   if(k===3){const d=dots(v(0),v(2));if(end){t+=d;round=1}else{c=treeWide()**2;t+=d*c/812}}}
+  if(!round)t+=101}
+ $('cost').textContent=`Estimate for an ESP32 at 25 frames a second: ${Math.round(t*1000*25*2.5/240e4)}% of one core, ${Math.round(m)} KB`}
+const lfos=()=>$('lfos').innerHTML=[0,1].map(i=>`<div class="row"><label for="r${i}">LFO ${i+1}</label><input id="r${i}" data-l="${i}" data-w="1" type="range" min="0" max="40" step="0.5" value="${treeLfo(i,1)}" aria-label="LFO ${i+1} rate"><select id="q${i}" data-l="${i}" data-w="0" aria-label="LFO ${i+1} shape">${opts(['Sine','Ramp','Wander'],treeLfo(i,0))}</select></div>`).join('');
+pick('patches',patches,0);treeReady(0);show();lfos();cost();
+$('patches').onchange=e=>{treeReady(+e.target.value);at=0;show();lfos();cost();still()};
+$('layers').onchange=e=>{at=+e.target.value;show();$('layers'+at).focus();still()};
+$('more').onclick=()=>{treeAdd();at=treeCount()-1;show();cost();still()};
+$('alone').onchange=still;
+$('layer').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(b.id==='gone')treeDrop(at);else if(d.up)treeStageUp(at,+d.up);else if(d.drop)treeStageDrop(at,+d.drop);else if(d.add)treeStageAdd(at,+d.add);else return;
+ show();cost();still()};
+$('f').oninput=e=>{const d=e.target.dataset,v=+e.target.value;
+ if(e.target.id==='wide'){treeWideSet(v);$('wideo').textContent=v+' × '+v}
+ else if(d.s!==undefined){treeSet(at,+d.s,v);if(d.s==='0'||d.s==='3'){show();$('s'+d.s).focus()}}
+ else if(d.k!==undefined)treeDitherSet(at,+d.k,v);
+ else if(d.h!==undefined){treeHookSet(at,+d.g,+d.h,+d.w,v);if(d.w==='3')$(`d${d.g}_${d.h}`).hidden=!v}
+ else if(d.l!==undefined)treeLfoSet(+d.l,+d.w,v);
+ cost();still()};
+$('f').onsubmit=e=>e.preventDefault();
+$('f').addEventListener('change',async e=>{if(e.target.id!=='file'||!e.target.files[0])return;
+ const f=e.target.files[0],url=URL.createObjectURL(f),say=t=>{if($('say'))$('say').textContent=t};
+ if(film&&film.src)URL.revokeObjectURL(film.src);
+ try{if(f.type.startsWith('image/')){const i=new Image;i.src=url;await i.decode();film=i}
+  else{const v=document.createElement('video');v.muted=v.loop=v.playsInline=true;v.src=url;film=v;await v.play()}
+  say('Playing '+f.name)}
+ catch(x){say(x.name==='NotAllowedError'?'Tap the LEDs to start the video.':'This browser can’t open that file.');if(x.name!=='NotAllowedError')film=null}});
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Play':'Pause';last=0;if(!paused)requestAnimationFrame(loop)};
+const touch=e=>{const r=lit.getBoundingClientRect();treeInput(0,(e.clientX-r.left)/r.width);treeInput(1,1-(e.clientY-r.top)/r.height);still()};
+treeInput(0,.5);treeInput(1,.5);
+lit.onpointerdown=e=>{held=[e.clientX,e.clientY];far=0;lit.setPointerCapture(e.pointerId);touch(e);if(film&&film.paused)film.play().catch(()=>{})};
+lit.onpointermove=e=>{if(!held)return;far=Math.max(far,Math.hypot(e.clientX-held[0],e.clientY-held[1]));touch(e)};
+lit.onpointerup=lit.onpointercancel=()=>held=null;
+$('panes').onclick=e=>{const p=e.target.closest('.pane');if(!p)return;if(p===lit&&far>8){far=0;return}
+ const big=$('panes').classList.toggle('one');document.querySelectorAll('.pane').forEach(q=>q.classList.toggle('big',big&&q===p));still()};
+function feed(ms){
+ clock+=ms;const W=treeWide();if(tiny.width!==W)tiny.width=tiny.height=W;
+ let w=film&&(film.videoWidth||film.naturalWidth),h=film&&(film.videoHeight||film.naturalHeight);
+ if(w){const m=Math.min(w,h);tx.drawImage(film,(w-m)/2,(h-m)/2,m,m,0,0,W,W)}
+ else{const t=clock/1000,u=W/30;tx.fillStyle='#05070a';tx.fillRect(0,0,W,W);
+  [['#ff4030',0],['#30b0ff',2.1],['#ffd040',4.2]].forEach(([c,p])=>{const x=u*(15+9*Math.cos(t*.9+p)),y=u*(15+9*Math.sin(t*1.3+p)),g=tx.createRadialGradient(x,y,0,x,y,9*u);g.addColorStop(0,c);g.addColorStop(1,'transparent');tx.fillStyle=g;tx.fillRect(0,0,W,W)})}
+ const d=tx.getImageData(0,0,W,W).data;for(let i=0,j=0;i<d.length;i+=4){treeFrame[j++]=d[i];treeFrame[j++]=d[i+1];treeFrame[j++]=d[i+2]}
+ treeFramePut()}
+const tone=v=>Math.min(255,255*Math.sqrt(v));
+function fill(im,from){const d=im.data;for(let p=0,q=0;q<d.length;q+=4){d[q]=tone(from[p++]);d[q+1]=tone(from[p++]);d[q+2]=tone(from[p++]);d[q+3]=255}return im}
+function draw(ms){
+ for(let l=0;l<treeCount();l++)if(treeGet(l,0)===8){feed(ms);break}
+ treePlay(ms,at,$('alone').checked);
+ const big=$('panes').classList.contains('one');odd^=1;
+ strip.forEach((s,i)=>{if(big&&!s.el.classList.contains('big'))return;
+  if(s.px){const w=treeSeen(i);if(!w)return;if(s.c.width!==w||!s.im){s.c.width=s.c.height=w;s.im=s.x.createImageData(w,w)}s.x.putImageData(fill(s.im,treeCells),0,0)}
+  else if(!ms||odd){treeDots(at);treeLook();fx.putImageData(fill(fimg,treeField),0,0);s.x.drawImage(fine,0,0,600,600);s.x.fillStyle='#ffffffb0';for(let j=0;j<n;j++)s.x.fillRect(treeSpots[2*j]*600-1.5,treeSpots[2*j+1]*600-1.5,3,3)}});
+ if(!big||lit.classList.contains('big')){const c=lx;c.fillStyle='#000';c.fillRect(0,0,600,600);
+  for(const i of order){const o=3*i;c.fillStyle=`rgb(${Math.max(22,tone(treeColours[o]))|0},${Math.max(26,tone(treeColours[o+1]))|0},${Math.max(22,tone(treeColours[o+2]))|0})`;c.beginPath();c.arc((treeLights[o]*.88+.5)*600,(treeLights[o+2]*.88+.5)*600,7,0,7);c.fill()}}}
+function loop(t){if(paused)return;requestAnimationFrame(loop);if(last&&t-last<30)return;const ms=last?Math.min(100,t-last):33;last=t;draw(ms)}
+if(paused){$('pause').textContent='Play';for(let i=0;i<60;i++)treePlay(50,0,false);draw(0)}else requestAnimationFrame(loop);
+}</script></body></html>
