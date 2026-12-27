@@ -5,16 +5,15 @@
 
 BROWSER names the browser, which has to be a Chromium of some kind. If not set, it's the first of
 chrome-headless-shell (the smallest), chromium and google-chrome that's installed.
-It only loads the pages; it presses nothing.
+It only loads the pages; it presses nothing. Run it as an ordinary user: Chromium won't start as root.
 """
 import os, re, shutil, subprocess, sys, tempfile
 from controller import Controller
 
 BROWSER = os.environ.get("BROWSER") or next(filter(shutil.which, ("chrome-headless-shell", "chromium", "google-chrome")), None)
-# Chromium won't start as root with its sandbox on, and containers often run as root.
-AS_ROOT = ["--no-sandbox"] if os.geteuid() == 0 else []
-# Some of the pages fetch scripts and pictures from other sites. They don't get them here, so only WLED's own are run.
-ONLY_WLED = ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]
+# Some of the pages fetch scripts and pictures from other sites. This sends all of that to a proxy that isn't there,
+# so only WLED's own are run: Chromium never uses a proxy for this computer's own addresses.
+ONLY_WLED = "--proxy-server=127.0.0.1:1"
 PAGES = ["?sliders", "settings", "settings/wifi", "settings/leds", "settings/2D", "settings/ui", "settings/sync",
          "settings/time", "settings/sec", "settings/um", "update", "edit", "cpal.htm"]
 
@@ -26,7 +25,7 @@ def main(flash):
             effects = [e for e in wled.json("/json/effects") if "RSVD" not in e]
             for page in PAGES:
                 shown = subprocess.run(
-                    [BROWSER, "--headless", *AS_ROOT, *ONLY_WLED, f"--user-data-dir={folder}/browser",
+                    [BROWSER, "--headless", ONLY_WLED, f"--user-data-dir={folder}/browser",
                      "--enable-logging=stderr", "--virtual-time-budget=4000", "--timeout=9000", "--dump-dom",
                      f"http://127.0.0.1:{wled.port}/{page}"], capture_output=True, text=True, timeout=60)
                 if shown.returncode:
