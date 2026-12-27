@@ -110,7 +110,8 @@ settings and the new key in the connector.
 Nothing built is in git. Each push to this branch makes GitHub Actions
 (`.github/workflows/rig.yml`) build everything and run every test, and keep what it built
 for 90 days as the run's `files`. Pushing a tag such as `rig-v2` does the same and then
-publishes the files as a release, which stays. The rig can only flash from releases. [HANDOFF.md](HANDOFF.md) says where the
+adds the files to a release of that name, which stays. Making the release on GitHub's page,
+with a new tag on `nim-rig`, works too. The rig can only flash from releases. [HANDOFF.md](HANDOFF.md) says where the
 work stands.
 
 `pico/tests/e2e.py` sends real requests through the real Worker, on Cloudflare's own

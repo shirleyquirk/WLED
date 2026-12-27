@@ -125,5 +125,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" files/* --verify-tag --prerelease --title "LED test rig, $GITHUB_REF_NAME" \
-            --notes "Built by GitHub Actions from $GITHUB_SHA. This is the test rig, not WLED: see the README on the nim-rig branch."
+          # A tag made on GitHub's release page already has its release, still without files.
+          gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
+            --title "LED test rig, $GITHUB_REF_NAME" --notes "The test rig, not WLED: see the README on the nim-rig branch."
+          gh release upload "$GITHUB_REF_NAME" files/*

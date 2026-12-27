@@ -26,6 +26,8 @@ Claude's connector. The Nim firmwares have never run on a chip or driven an LED 
 
 ## Waiting for Benjamin
 
+- The first release, `rig-v1`, on GitHub's release page. Claude's sessions can't push tags. Until
+  it exists, README.md's link to `rig.uf2` doesn't work.
 - Copy `rig.uf2` to the Pico W, publish the Worker, add the connector, and wire one
   classic ESP32 to place 0. README.md has the steps.
 - Which ESP32-S3 modules they have (the suffix), and whether the WROOM-32D boards have USB.
