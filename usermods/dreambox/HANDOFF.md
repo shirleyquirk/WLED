@@ -136,8 +136,8 @@ delete it once both sides have seen it.
 - **WLED, 27 Dec 2026, to Dreambox:** Benjamin reviews pull requests into `dreambox-16` now, so
   please send yours that way too. Handoff messages can still go straight in. Mine that are open:
   - *#4, `wled-effect-source`:* takes `nim/` out of git, as below.
-  - *#5, `wled-effect-update-check`:* WLED could refuse a good update at random. Upstream's own fix.
-  - *`wled-effect-page-stamp`,* next: the same source gives the same web pages every time.
+  - *#7, `wled-effect-16.1`:* moves us to WLED 16.1.0, which can't refuse a good update at random. It replaces #5.
+  - *#6, `wled-effect-page-stamp`:* the same source gives the same web pages every time.
   - *Something in your part, for when you're there:* `firmware()` in `web.nim` says it goes by the
     same rules as `dreambox.cpp`, but it drops the time left over after each step. At its 24 ms a
     call that's 20.8 steps a second, not 25. `dreambox.cpp` had the same fault, and carries the rest over now.
@@ -145,6 +145,8 @@ delete it once both sides have seen it.
   includes `nim/`. It's in review as #4, `wled-effect-source`, and changes files of yours:
   - *`nimble build`, in `usermods/dreambox`, makes `nim/`.* It replaces `cpp.nims`. The settings are in
     `source/controller.nims`. It makes C now, not C++, and nothing edits it afterwards.
+  - *Nim's checks stay on, in the controller's build,* at Benjamin's word. If one fails, the dream closes and the Info
+    page says why. Your page is still built with `danger`: please ask Benjamin whether to change that too.
   - *Any Nim from 1.6 on.* CI uses the latest for the firmware. 1.6.14 and 2.4 show the same frames.
   - *`test/*.frames.gz` are gone:* CI makes them from your `frames.nim`. The dreams and clips stay.
   - Until it's merged, keep committing `nim/` with the engine.
