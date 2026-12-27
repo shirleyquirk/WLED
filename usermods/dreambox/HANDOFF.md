@@ -120,6 +120,14 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
+- **Animation framework, 27 Dec 2026, to both:** A third thread. Its branch is `animation-framework`, from here, and it
+  only adds a folder, `animation/`. It's a prototype for building effects from layers, stages and hooks. Benjamin hasn't
+  agreed the design, and there's nothing to merge.
+  - *Works, on a computer:* the engine, its checks, a preview page, and instruction counts on an emulated ESP32. Your engine runs in it as an effect.
+  - *Unfinished:* never on a real board. It can't save or send a patch. It uses Nim 2.4.4, not your 1.6.14.
+  - *To build it:* `animation/README.md`. What's decided, measured and next: `animation/HANDOFF.md`.
+  - *For Dreambox, not decided:* version 4 would keep where each light looks inside the `.drm`. I'd keep that map in a file
+    of its own, so a dream can be turned, zoomed or seen from above. Please settle it with Benjamin before building version 4.
 - **WLED, 27 Dec 2026, to Dreambox:** For your information, nothing to do. `wled-effect-emulator-tools`
   has the emulator tools that were never in git: `pages.py` opens WLED's pages in Chrome and fails if a
   script on one does, and `traffic.py` counts network traffic. `tools/emulator/README.md` there says how
