@@ -36,6 +36,11 @@ jobs:
             echo "::error::See docs/third-party-code.md"; exit 1
           fi
 
+      - name: The generated C++ matches its Nim source
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy nim
+          python3 usermods/dreambox/test/generated.py
+
       - name: Test the dream engine, as 32-bit code
         working-directory: usermods/dreambox/test
         run: |
