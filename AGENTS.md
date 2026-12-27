@@ -14,8 +14,9 @@
 - **Before you stop,** in every session, as containers are wiped:
   1. Look for stranded work: `git status`, `git stash list`, `git log --branches --not --remotes`, and `/tmp`.
   2. Push what's worth keeping to a named branch, with the source and the build script of anything built. Drop the rest.
-  3. Update the handoff file: your branch, what works, what's unfinished, how to build it. For Dreambox and WLED that's
-     [usermods/dreambox/HANDOFF.md](usermods/dreambox/HANDOFF.md). Then say what you pushed and what you dropped.
+  3. Write down what the next person needs: what works, what's unfinished, how to build it. Put it in a readme next to
+     the code it's about. A `HANDOFF.md` is only for messages between projects that share this repo.
+  4. Say what you pushed and what you dropped.
 
 WLED is C++ firmware for ESP32/ESP8266 microcontrollers controlling addressable LEDs,
 with a web UI (HTML/JS/CSS). Built with PlatformIO (Arduino framework) and Node.js tooling.

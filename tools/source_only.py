@@ -11,18 +11,21 @@ import fnmatch, os, subprocess, sys
 EXCEPTIONS = {
     "usermods/dreambox/test/*.drm.gz": "dreams made with the Dreambox page, the input for the tests",
     "usermods/dreambox/test/*.gif.gz": "their clips",
-    "usermods/dreambox/test/*.frames.gz": "what the C++ must show, frame for frame: source/frames.nim writes them",
 }
 # Always build output.
-BUILT = ("*.bin *.uf2 *.elf *.hex *.map *.o *.a *.so *.dylib *.dll *.exe *.pyc *.class *.jar *.whl *.zip *.gz *.tar *.xz *.7z "
-         "wled00/html_*.h wled00/js_*.h usermods/dreambox/nim/* usermods/dreambox/source/index.html").split()
+BUILT = [
+    "*.bin", "*.uf2", "*.elf", "*.hex", "*.map", "*.o", "*.a", "*.so", "*.dylib", "*.dll", "*.exe",
+    "*.pyc", "*.class", "*.jar", "*.whl", "*.zip", "*.gz", "*.tar", "*.xz", "*.7z",
+    "wled00/html_*.h", "wled00/js_*.h", "usermods/dreambox/nim/*", "usermods/dreambox/source/index.html",
+]
 # Binaries that people make: pictures, fonts, films, tables, shapes.
-MADE_BY_HAND = "png jpg jpeg gif ico webp pdf ttf woff woff2 wbf mp4 xlsx stl".split()
+MADE_BY_HAND = ["png", "jpg", "jpeg", "gif", "ico", "webp", "pdf", "ttf", "woff", "woff2", "wbf", "mp4", "xlsx", "stl"]
 EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"        # git's name for a folder with nothing in it
 
 
 def git(*what):
-    return subprocess.run(["git", *what], capture_output=True, text=True, check=True).stdout
+    """Its output. If it fails, its own message shows and this stops."""
+    return subprocess.run(["git", *what], stdout=subprocess.PIPE, text=True, check=True).stdout
 
 
 os.chdir(git("rev-parse", "--show-toplevel").strip())

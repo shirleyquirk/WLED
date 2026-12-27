@@ -1,9 +1,10 @@
-// Does the generated C++ show what the Nim shows? Built for 32 bits, as on
+// Does the generated C show what the Nim shows? Built for 32 bits, as on
 // the controller:
-//   g++ -m32 -std=c++11 -O2 -w -fsanitize=address,undefined -ffp-contract=off \
-//       -I../nim test.cpp ../nim/*.cpp -o test
-//   ./test dots.drm dots.gif dots.frames      frames: from frames.nim
+//   see "Test the dream engine" in .github/workflows/dreambox.yml
+//   ./test dots.drm dots.gif dots.frames      frames: made by frames.nim
+extern "C" {
 #include "dream.h"
+}
 #include <cstdio>
 #include <cstring>
 #include <vector>

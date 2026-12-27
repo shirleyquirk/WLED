@@ -1,7 +1,10 @@
-## The stage as a few plain functions, for WLED to call. This is what becomes
-## C++: see cpp.nims. One show at a time. Its memory comes from malloc, so ask
+## The stage as a few plain functions, for WLED to call. `nimble build` turns this
+## into C: see controller.nims. One show at a time. Its memory comes from malloc, so ask
 ## dreamNeeds() first and check there's plenty: Nim gives up if malloc fails.
 import stage
+
+const build {.intdefine.} = 0       # 0 = unknown
+proc dreamBuild(): int32 {.exportc.} = build
 
 proc clipRead(at: int32; into: ptr uint8; bytes: int32): int32 {.importc, cdecl.}
   ## WLED's part: read the clip's file from byte `at`. Gives how many it got.

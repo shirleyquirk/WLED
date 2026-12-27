@@ -18,7 +18,7 @@ The repo is public: no passwords, addresses, or pictures of anybody's home.
 | | Dreambox | WLED |
 |---|---|---|
 | Works on | `dreambox-16` | a branch of its own, from `dreambox-16` or upstream |
-| Owns | `source/`, `test/page/`, `test/*.gz` (generated), `dreambox-page.yml` | `dreambox.cpp`, `library.json`, `test/test.cpp`, `test/compare.py`, `dreambox.yml`, and all of WLED outside this folder |
+| Owns | `source/`, `nim/` (generated), `test/page/`, `test/*.gz` (generated), `dreambox-page.yml` | `dreambox.cpp`, `library.json`, `test/test.cpp`, `test/compare.py`, `dreambox.yml`, and all of WLED outside this folder |
 | Does | the page, the dreaming, finding the lights | the effect, builds, flashing, keeping up with upstream, any other WLED work |
 
 Need a change on the other side? Leave a message, or make it on a branch and say
@@ -31,7 +31,7 @@ that might go upstream.
 
 Change any of these on one side and the other breaks, so agree it here first.
 
-1. **The C functions** in `nim/dream.h`, which each build makes from `source/controller.nim`.
+1. **The C functions** in `nim/dream.h`, generated from `source/controller.nim`.
    `dreambox.cpp` calls them, and gives them `clipRead`, to read the clip's file.
 2. **The `.drm` file, version 3.** Laid out at the top of `source/player.nim`,
    written by `source/seed.nim`. At most 4096 cells.
@@ -41,16 +41,16 @@ Change any of these on one side and the other breaks, so agree it here first.
    `/json/info`, `/json/state`, `/json/effects`, `/edit?func=list`, `/upload`, and DDP over
    the `/ws` WebSocket. It finds the effects by name: "Dreambox" and "Image".
 
-`nim/` is made from `source/` by each firmware build, and isn't committed. Just change `source/`.
+`nim/` is never edited by hand or committed. Change `source/`, then `nimble build`.
 
 ## Building and testing
 
 No npm: see `/docs/third-party-code.md`. Run `git submodule update --init` first.
 
-Nim 1.6.14, for the firmware too; Node on its own, and Go 1.26, for the page; `pip install --require-hashes -r test/page/requirements.txt` for its tests.
+Nim 1.6.14; Node on its own, and Go 1.26, for the page; `pip install --require-hashes -r test/page/requirements.txt` for its tests.
 
     cd source && nim build.nims          # the page: index.html, goes to /edit as dreambox.htm
-    cd source && nim cpp.nims            # nim/, for the engine's tests; firmware builds do it themselves
+    nimble build                         # nim/, for the firmware
     cd test/page && python3 test_page.py ../../source/index.html chromium
                                          # and test_send, test_loops, test_speed, test_pairs
 
@@ -94,7 +94,7 @@ and what's next. In short:
   the file. To build it yourself, check the commit out and use the same workflow's steps:
   only a build time and the checksums come out different.
 - Waiting for Benjamin's word, neither needed for the flash: `wled-effect-protocols`, a test of
-  every way to set the lights, and `wled-effect-source`, below.
+  every way to set the lights, and `wled-effect-rebuild`, the check below.
 - The page has soft dots (each light blends four dots of a grid). The controller
   can't yet: a `.drm` gives each light its nearest dot.
 - The page's Speed slider isn't stored in a `.drm`. The effect has its own.
@@ -117,8 +117,6 @@ and what's next. In short:
       blending in `stage.nim`. The C functions shouldn't need to change, except that
       `dreamNeeds` may ask for more. WLED's side would flash and measure first: see its
       messages.
-- [ ] For your information: since `wled-effect-source`, `nim/` isn't committed. The firmware's build
-      makes it (`generate.py`), and CI fails if build output is committed (`/tools/source_only.py`).
 - [ ] The rest is under "To do" in `source/NOTES.md`.
 
 ### The split

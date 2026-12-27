@@ -33,10 +33,9 @@ and open WLED's pages in a browser.
 
 ## Nim
 
-The Dreambox effect's engine is written in Nim, so building the firmware with it needs the Nim compiler, version 1.6.14.
-`usermods/dreambox/generate.py` refuses any other. CI installs exactly `1.6.14-1ubuntu2`, from Ubuntu 24.04's own signed
-packages. It comes with its standard library, and nothing is fetched by Nim's package manager. It runs on the computer
-that builds, and only the C++ it makes goes into the firmware. Looked at on 27 Dec 2026. WLED without the effect doesn't need it.
+The Dreambox effect's engine is written in Nim. `usermods/dreambox/dreambox.nimble` says which versions will do. CI uses
+the latest from nim-lang.org. The engine needs no packages today. Nimble's are welcome, like Python's: look at who
+makes one and what it does first, as with anything else here.
 
 ## What's pinned
 

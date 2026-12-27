@@ -38,7 +38,7 @@ jobs:
       - name: Build the page
         working-directory: usermods/dreambox/source
         run: |
-          sudo apt-get update -q && sudo apt-get install -qy nim=1.6.14-1ubuntu2 gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+          sudo apt-get update -q && sudo apt-get install -qy nim gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
           nim build.nims
           cp index.html ../test/page/dreambox.htm
       - name: Build one from before the video module, to compare

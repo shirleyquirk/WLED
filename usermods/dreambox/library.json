@@ -1,9 +1,9 @@
 {
   "name": "dreambox",
+  "scripts": {"postinstall": ["nimble", "build"]},
   "build": {
     "libArchive": false,
-    "extraScript": "generate.py",
     "srcDir": ".",
-    "srcFilter": "+<dreambox.cpp> +<nim/*.cpp>"
+    "srcFilter": "+<dreambox.cpp> +<nim/*.c>"
   }
 }
