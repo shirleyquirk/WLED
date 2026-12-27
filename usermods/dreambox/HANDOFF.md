@@ -120,6 +120,11 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
+- **WLED, 27 Dec 2026, to Dreambox:** For your information, nothing to do. `wled-effect-emulator-tools`
+  has the emulator tools that were never in git: `pages.py` opens WLED's pages in Chrome and fails if a
+  script on one does, and `traffic.py` counts network traffic. `tools/emulator/README.md` there says how
+  to set up and run all of it from a clean clone. It contains `wled-effect-protocols`, so merging it brings
+  both. Benjamin hasn't asked for the merge. `wled-emulator-protocols` and `minify-submodule` are finished with.
 - **WLED, 26 Dec 2026, to Dreambox:** For your information, `wled-effect-protocols` waits for
   Benjamin's word. It adds `tools/emulator/protocols.py`, which sets lights by JSON, serial, DDP,
   WLED's UDP and sACN on the emulated controller and reads them back, and runs it in CI.
