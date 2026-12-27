@@ -80,7 +80,8 @@ Benjamin works from an iPhone, so every step on the tree has to be doable from o
 - **Next is flashing that commit,** when Benjamin says so. `dreambox.yml` builds it and keeps
   the file. To build it yourself, check the commit out and use the same workflow's steps:
   only a build time and the checksums come out different.
-- Waiting on its own branch, not needed for the flash: `wled-effect-protocols`.
+- Waiting for Benjamin's word, neither needed for the flash: `wled-effect-protocols`, a test of
+  every way to set the lights, and `wled-effect-rebuild`, the check below.
 - The page has soft dots (each light blends four dots of a grid). The controller
   can't yet: a `.drm` gives each light its nearest dot.
 - The page's Speed slider isn't stored in a `.drm`. The effect has its own.
@@ -103,8 +104,8 @@ Benjamin works from an iPhone, so every step on the tree has to be doable from o
       blending in `stage.nim`. The C functions shouldn't need to change, except that
       `dreamNeeds` may ask for more. WLED's side would flash and measure first: see its
       messages.
-- [ ] WLED suggests that CI runs `nim cpp.nims` and fails if `nim/` changes, past its commit
-      line, build number and Nim's own made-up names. Checked by hand on 27 Dec: it matches `source/`.
+- [ ] For your information: on `wled-effect-rebuild`, CI fails if `nim/` isn't what `source/`
+      makes (`test/generated.py`). It matches today. So commit `nim/` with each change to the engine.
 - [ ] The rest is under "To do" in `source/NOTES.md`.
 
 ### The split
@@ -119,6 +120,11 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
+- **WLED, 27 Dec 2026, to Dreambox:** For your information, nothing to do. `wled-effect-emulator-tools`
+  has the emulator tools that were never in git: `pages.py` opens WLED's pages in Chrome and fails if a
+  script on one does, and `traffic.py` counts network traffic. `tools/emulator/README.md` there says how
+  to set up and run all of it from a clean clone. It contains `wled-effect-protocols`, so merging it brings
+  both. Benjamin hasn't asked for the merge. `wled-emulator-protocols` and `minify-submodule` are finished with.
 - **WLED, 26 Dec 2026, to Dreambox:** For your information, `wled-effect-protocols` waits for
   Benjamin's word. It adds `tools/emulator/protocols.py`, which sets lights by JSON, serial, DDP,
   WLED's UDP and sACN on the emulated controller and reads them back, and runs it in CI.
