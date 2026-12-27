@@ -9,5 +9,8 @@ requires "nim >= 1.6"
 
 import std/[compilesettings, os]
 
+before build:
+  rmDir "nim"                       # another version of Nim names its files differently
+
 after build:
   cpFile querySetting(libPath) / "nimbase.h", "nim/nimbase.h"

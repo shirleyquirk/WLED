@@ -10,6 +10,7 @@ switch "mm", "arc"
 switch "threads", "off"
 switch "define", "useMalloc"
 switch "define", "float32only"
+switch "define", "noSignalHandler"
 switch "define", "release"          # keeps the bounds and overflow checks: controller.nim catches what they find
 
 # The page's build number too: this folder's commits, after the 21 from before it moved into WLED.
