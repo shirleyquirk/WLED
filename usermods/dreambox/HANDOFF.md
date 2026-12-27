@@ -76,7 +76,11 @@ Benjamin works from an iPhone, so every step on the tree has to be doable from o
 - The page is at build 37. The last one Benjamin said he'd used was 35.
 - **The Dreambox firmware has never run on a real board.** It builds, and the engine
   matches the Nim frame for frame on a computer. It has run in an emulated ESP32
-  (QEMU), with fixes that are on `wled-effect-review` and not merged yet.
+  (QEMU). Everything of WLED's is merged, up to `6210bdc6`, and GitHub's checks passed on it.
+- **Next is flashing that commit,** when Benjamin says so. `dreambox.yml` builds it and keeps
+  the file. To build it yourself, check the commit out and use the same workflow's steps:
+  only a build time and the checksums come out different.
+- Waiting on its own branch, not needed for the flash: `wled-effect-protocols`.
 - The page has soft dots (each light blends four dots of a grid). The controller
   can't yet: a `.drm` gives each light its nearest dot.
 - The page's Speed slider isn't stored in a `.drm`. The effect has its own.
@@ -85,8 +89,8 @@ Benjamin works from an iPhone, so every step on the tree has to be doable from o
 
 - [x] Does the effect build when it's fetched from another repo, by a URL in
       `custom_usermods`? Yes. See the message of 26 Dec.
-- [x] Read `dreambox.cpp` with fresh eyes before it's flashed. Five bugs, fixed on
-      `wled-effect-review`, waiting for Dreambox to merge.
+- [x] Read `dreambox.cpp` with fresh eyes before it's flashed. Five bugs, fixed
+      and merged.
 - [ ] Ask Benjamin about flashing. Speed and free heap are in `/json/info`
       (`leds.fps`, `freeheap`), which a phone can open.
 - [ ] After that: how long `dreamStep` takes on the board. Until it's known, the
@@ -97,14 +101,17 @@ Benjamin works from an iPhone, so every step on the tree has to be doable from o
 
 - [ ] Soft dots in a `.drm`, version 4: where each light looks, 4 bytes each, and
       blending in `stage.nim`. The C functions shouldn't need to change, except that
-      `dreamNeeds` may ask for more. Best before the first flash.
+      `dreamNeeds` may ask for more. WLED's side would flash and measure first: see its
+      messages.
+- [ ] WLED suggests that CI runs `nim cpp.nims` and fails if `nim/` changes, past its commit
+      line, build number and Nim's own made-up names. Checked by hand on 27 Dec: it matches `source/`.
 - [ ] The rest is under "To do" in `source/NOTES.md`.
 
 ### The split
 
 The plan is for Dreambox to have a repo of its own, history included, and for the
-fork to fetch the effect from there. Not started. It needs the first WLED job above,
-and an empty repo from Benjamin. Remember that `build.nims` counts commits in its folder
+fork to fetch the effect from there. Not started. It needs an empty repo from
+Benjamin. Remember that `build.nims` counts commits in its folder
 for the build number, and `dreambox-page.yml` checks out an old commit to compare.
 
 ## Messages
