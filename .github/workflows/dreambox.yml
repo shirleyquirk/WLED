@@ -1,6 +1,6 @@
 name: Dreambox firmware
 
-# WLED 16.0.1 plus one effect, for a classic ESP32. Same settings, partitions
+# WLED 16.1.0 plus one effect, for a classic ESP32. Same settings, partitions
 # and release name as the official ESP32 build, so it updates over it and back.
 
 on:
@@ -75,15 +75,15 @@ jobs:
       - name: Compare it with the official firmware
         run: |
           mkdir zip
-          cp .pio/build/dreambox/firmware.bin zip/WLED_16.0.1_ESP32_dreambox.bin
-          curl -sSfL -o zip/WLED_16.0.1_ESP32_official.bin https://github.com/wled/WLED/releases/download/v16.0.1/WLED_16.0.1_ESP32.bin
-          python3 usermods/dreambox/test/compare.py zip/WLED_16.0.1_ESP32_dreambox.bin zip/WLED_16.0.1_ESP32_official.bin
+          cp .pio/build/dreambox/firmware.bin zip/WLED_16.1.0_ESP32_dreambox.bin
+          curl -sSfL -o zip/WLED_16.1.0_ESP32_official.bin https://github.com/wled/WLED/releases/download/v16.1.0/WLED_16.1.0_ESP32.bin
+          python3 usermods/dreambox/test/compare.py zip/WLED_16.1.0_ESP32_dreambox.bin zip/WLED_16.1.0_ESP32_official.bin
           sha256sum zip/*
 
       - name: Keep the firmware
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
-          name: WLED_16.0.1_ESP32_dreambox
+          name: WLED_16.1.0_ESP32_dreambox
           path: zip/
 
   # Stock WLED to ours and back, on an emulated controller: see tools/emulator/roundtrip.py
@@ -99,17 +99,17 @@ jobs:
           path: ours
           submodules: true    # the web page minifier
 
-      - name: Check out stock WLED 16.0.1
+      - name: Check out stock WLED 16.1.0
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           repository: wled/WLED
-          ref: 29b389df1c1aaec6ff53aea742d17063b985906c    # v16.0.1
+          ref: 3104d5cc867b157d5836928af32085ca66786e32    # v16.1.0
           path: stock
 
       - name: Get the firmware just built, and the official one
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
-          name: WLED_16.0.1_ESP32_dreambox
+          name: WLED_16.1.0_ESP32_dreambox
           path: zip
 
       - name: Set up Go, for the web page minifier
@@ -142,5 +142,5 @@ jobs:
         run: |
           gunzip -k ours/usermods/dreambox/test/plain.*.gz
           QEMU=$PWD/qemu/bin/qemu-system-xtensa python3 ours/tools/emulator/roundtrip.py --stock built/stock --ours built/ours \
-            --official-bin zip/WLED_16.0.1_ESP32_official.bin --ours-bin zip/WLED_16.0.1_ESP32_dreambox.bin \
+            --official-bin zip/WLED_16.1.0_ESP32_official.bin --ours-bin zip/WLED_16.1.0_ESP32_dreambox.bin \
             --file ours/usermods/dreambox/test/plain.drm --file ours/usermods/dreambox/test/plain.gif

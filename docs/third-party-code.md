@@ -38,6 +38,9 @@ comes loose.
 
 - **Libraries:** `QuickESPNow` was a branch, `ESPAsyncWebServer` a tag and `AnimatedGIF` a range. To update one, read
   its changes first.
+- **`esp-mdns-fix`** came with WLED 16.1.0, pinned by WLED. It replaces the framework's own mDNS code, where ordinary
+  network traffic could crash the controller. It's Espressif's source plus fixes, each in a commit of its own, by a WLED
+  maintainer. No compiled files in it, and no scripts.
 - **Workflow actions:** all GitHub's own, by commit, with the version beside it.
 - **The page tests' Python packages:** versions and hashes, in `usermods/dreambox/test/page/requirements*.txt`. None had
   a known hole that day. Selenium was pinned but not run. Playwright brings its own Node, and downloads its browsers
