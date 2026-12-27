@@ -80,7 +80,8 @@ Benjamin works from an iPhone, so every step on the tree has to be doable from o
 - **Next is flashing that commit,** when Benjamin says so. `dreambox.yml` builds it and keeps
   the file. To build it yourself, check the commit out and use the same workflow's steps:
   only a build time and the checksums come out different.
-- Waiting on its own branch, not needed for the flash: `wled-effect-protocols`.
+- Waiting for Benjamin's word, neither needed for the flash: `wled-effect-protocols`, a test of
+  every way to set the lights, and `wled-effect-rebuild`, the check below.
 - The page has soft dots (each light blends four dots of a grid). The controller
   can't yet: a `.drm` gives each light its nearest dot.
 - The page's Speed slider isn't stored in a `.drm`. The effect has its own.
@@ -103,8 +104,8 @@ Benjamin works from an iPhone, so every step on the tree has to be doable from o
       blending in `stage.nim`. The C functions shouldn't need to change, except that
       `dreamNeeds` may ask for more. WLED's side would flash and measure first: see its
       messages.
-- [ ] WLED suggests that CI runs `nim cpp.nims` and fails if `nim/` changes, past its commit
-      line, build number and Nim's own made-up names. Checked by hand on 27 Dec: it matches `source/`.
+- [ ] For your information: on `wled-effect-rebuild`, CI fails if `nim/` isn't what `source/`
+      makes (`test/generated.py`). It matches today. So commit `nim/` with each change to the engine.
 - [ ] The rest is under "To do" in `source/NOTES.md`.
 
 ### The split
