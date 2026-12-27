@@ -17,6 +17,8 @@ var
   current: Stage
   problem: string
 
+when defined(nimPanics): {.error: "A failed check can't be caught with --panics:on".}
+
 template careful(body: untyped) =
   try: body
   except CatchableError, Defect:

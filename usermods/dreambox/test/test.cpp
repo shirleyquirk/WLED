@@ -28,8 +28,10 @@ static Bytes read(const char* name) {
   return all;
 }
 
+static uint8_t* lastRoom;
 static int open(const Bytes& file, uint32_t luck) {
-  memcpy(dreamRoom(file.size()), file.data(), file.size());
+  lastRoom = dreamRoom(file.size());
+  memcpy(lastRoom, file.data(), file.size());
   return dreamOpen(luck, clip.size());
 }
 
@@ -77,8 +79,26 @@ int main(int argc, char** argv) {
   }
   printf("2000 damaged files: %d still opened, none crashed, %d failed a check\n", opened, caught);
 
-  // A failed check has to close the show, not the program.
+  // A failed check has to close the show, not the program. Files are checked as they
+  // open, so break some while they play, to have checks fail all over the engine.
   clip = good;
+  int broke = 0, wrong = 0;
+  for (int k = 0; k < 1000; k++) {
+    open(file, 7);
+    uint8_t* const inside = lastRoom;
+    for (int j = 0; j < 1 << k % 12; j++) {
+      r = r * 1664525u + 1013904223u;
+      inside[(r >> 8) % file.size()] = r;
+    }
+    for (int t = 0; t < 6 && !dreamProblem()[0]; t++) {
+      dreamStep(t * 51);
+      for (int i = 0; i < n && !dreamProblem()[0]; i++) dreamColour(i, 128);
+    }
+    if (!dreamProblem()[0]) continue;
+    broke++;
+    if (dreamColour(0, 0) || dreamFps() || open(file, 7) != n || dreamProblem()[0]) wrong++;
+  }
+  printf("1000 broken while playing: %d failed a check, %d of those badly\n", broke, wrong);
   open(file, 7);
   const bool fine = !dreamProblem()[0];
   dreamColour(n, 0);
@@ -88,5 +108,5 @@ int main(int argc, char** argv) {
   const bool again = open(file, 7) == n && !dreamProblem()[0];
   printf("a light too far: %s\n", stopped && dark && again ? "caught, and it opens again" : "NOT handled");
   dreamClose();
-  return same != frames || caught || !(stopped && dark && again);
+  return same != frames || caught || !broke || wrong || !(stopped && dark && again);
 }
