@@ -71,6 +71,18 @@ Everything learnt the hard way is in `source/NOTES.md`. Read it before debugging
 storage 983 KB. Its Gledopto pins, relay and settings must survive any update.
 Benjamin works from an iPhone, so every step on the tree has to be doable from one.
 
+## Elsewhere in this repository: the test rig and Nim firmware
+
+A third thread, on the branch **`nim-rig`**, which shares no code or history with WLED. Its own
+[HANDOFF.md](https://github.com/shirleyquirk/WLED/blob/nim-rig/HANDOFF.md) says how to build it, what works
+and what's next. In short:
+
+- *What:* a Pico W that lets Claude flash real ESP32 boards, read their logs and time their LED signal; the
+  Cloudflare Worker it talks through; Nim test firmwares for the ESP32; a small JSON library in Nim.
+- *Works:* all of it on emulators, in `rig.yml`. *Not yet:* anything on real hardware.
+- *Built files* come from GitHub Actions and are on the `rig-latest` release, not in git.
+- It never touches the tree, and needs nothing from either side here.
+
 ## Now
 
 - The page is at build 37. The last one Benjamin said he'd used was 35.
