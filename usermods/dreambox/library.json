@@ -2,6 +2,7 @@
   "name": "dreambox",
   "build": {
     "libArchive": false,
+    "extraScript": "generate.py",
     "srcDir": ".",
     "srcFilter": "+<dreambox.cpp> +<nim/*.cpp>"
   }

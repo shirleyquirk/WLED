@@ -22,6 +22,10 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           submodules: true    # the web page minifier
+          fetch-depth: 0      # Dreambox's build number counts commits
+
+      - name: Only source is committed
+        run: python3 tools/source_only.py
 
       - name: Nothing here may use npm
         run: |
@@ -36,10 +40,10 @@ jobs:
             echo "::error::See docs/third-party-code.md"; exit 1
           fi
 
-      - name: The generated C++ matches its Nim source
+      - name: Set up Nim, and make the dream engine's C++
         run: |
-          sudo apt-get update -q && sudo apt-get install -qy nim
-          python3 usermods/dreambox/test/generated.py
+          sudo apt-get update -q && sudo apt-get install -qy nim=1.6.14-1ubuntu2
+          nim usermods/dreambox/source/cpp.nims
 
       - name: Test the dream engine, as 32-bit code
         working-directory: usermods/dreambox/test
@@ -131,9 +135,9 @@ jobs:
       - name: Install PlatformIO
         run: pip install -r ours/requirements.txt
 
-      - name: Get Espressif's emulator
+      - name: Get Espressif's emulator, and Nim for the dream engine
         run: |
-          sudo apt-get update -q && sudo apt-get install -qy libslirp0 libsdl2-2.0-0 libpixman-1-0
+          sudo apt-get update -q && sudo apt-get install -qy libslirp0 libsdl2-2.0-0 libpixman-1-0 nim=1.6.14-1ubuntu2
           curl -sSfL -o qemu.tar.xz https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz
           echo "fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815  qemu.tar.xz" | sha256sum -c -
           tar xJf qemu.tar.xz

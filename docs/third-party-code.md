@@ -31,6 +31,13 @@ nothing in the parts we use opens a connection or starts a program. The npm list
 **To update minify**, read the changes between the two tags, move both submodules to the same release, update `go.mod`,
 and open WLED's pages in a browser.
 
+## Nim
+
+The Dreambox effect's engine is written in Nim, so building the firmware with it needs the Nim compiler, version 1.6.14.
+`usermods/dreambox/generate.py` refuses any other. CI installs exactly `1.6.14-1ubuntu2`, from Ubuntu 24.04's own signed
+packages. It comes with its standard library, and nothing is fetched by Nim's package manager. It runs on the computer
+that builds, and only the C++ it makes goes into the firmware. Looked at on 27 Dec 2026. WLED without the effect doesn't need it.
+
 ## What's pinned
 
 Pinned on 26 Dec 2026, to what was in use that day. `dreambox.yml` fails if an action or a library in `platformio.ini`

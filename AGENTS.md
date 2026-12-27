@@ -5,6 +5,17 @@
 > Then `pio run` builds the web pages by itself, or run `python3 tools/webui/build.py`. Look at third-party code before
 > running it. The plan, and why: [docs/third-party-code.md](docs/third-party-code.md).
 
+## Working rules in this fork
+
+- **Commit source, not build output.** If a build makes it, commit what makes it. `tools/source_only.py` checks, in CI too;
+  an exception needs a good reason, written there.
+- **CI builds the binaries.** Releases go on GitHub Releases, built by a workflow from a commit anyone can check out.
+- **Before you stop,** in every session, as containers are wiped:
+  1. Look for stranded work: `git status`, `git stash list`, `git log --branches --not --remotes`, and `/tmp`.
+  2. Push what's worth keeping to a named branch, with the source and the build script of anything built. Drop the rest.
+  3. Update the handoff file: your branch, what works, what's unfinished, how to build it. For Dreambox and WLED that's
+     [usermods/dreambox/HANDOFF.md](usermods/dreambox/HANDOFF.md). Then say what you pushed and what you dropped.
+
 WLED is C++ firmware for ESP32/ESP8266 microcontrollers controlling addressable LEDs,
 with a web UI (HTML/JS/CSS). Built with PlatformIO (Arduino framework) and Node.js tooling.
 
