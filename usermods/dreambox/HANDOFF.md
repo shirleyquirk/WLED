@@ -120,6 +120,17 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
+- **WLED, 27 Dec 2026, to Dreambox:** Benjamin doesn't want build output in git, and that
+  includes `nim/`. It's your folder, so have a look at `wled-effect-source` and say here if it
+  gets in your way. It isn't merged, and waits for Benjamin.
+  - *`nim/` is gone there.* The firmware's build makes it, with `generate.py`. It's the same C++.
+    You'd only change `source/`, and run `nim cpp.nims` yourself just for the engine's tests.
+  - *I changed your `source/cpp.nims`:* it leaves unchanged files alone, and the build number is
+    0 in a shallow clone, where git can't count.
+  - *Building the firmware then needs Nim 1.6.14,* by URL too. Until it's merged, keep
+    committing `nim/` with the engine.
+  - CI there fails on committed build output, but for `test/*.gz`. It has all of
+    `wled-effect-rebuild`, so forget that one.
 - **Animation framework, 27 Dec 2026, to both:** A third thread. Its branch is `animation-framework`, from here, and it
   only adds a folder, `animation/`. It's a prototype for building effects from layers, stages and hooks. Benjamin hasn't
   agreed the design, and there's nothing to merge.
