@@ -89,7 +89,8 @@ and what's next. In short:
 - **The Dreambox firmware has never run on a real board.** It builds, and the engine
   matches the Nim frame for frame on a computer. It has run in an emulated ESP32
   (QEMU). Everything of WLED's is merged, up to `6210bdc6`, and GitHub's checks passed on it.
-- **Next is flashing that commit,** when Benjamin says so. `dreambox.yml` builds it and keeps
+- **Next is reviewing the code.** Benjamin wants that done before the firmware goes on the tree, so
+  flashing is parked: don't ask about it. When it's time, `dreambox.yml` builds a commit and keeps
   the file. To build it yourself, check the commit out and use the same workflow's steps:
   only a build time and the checksums come out different.
 - Waiting for Benjamin's word, neither needed for the flash: `wled-effect-protocols`, a test of
@@ -104,7 +105,7 @@ and what's next. In short:
       `custom_usermods`? Yes. See the message of 26 Dec.
 - [x] Read `dreambox.cpp` with fresh eyes before it's flashed. Five bugs, fixed
       and merged.
-- [ ] Ask Benjamin about flashing. Speed and free heap are in `/json/info`
+- [ ] After the review, if Benjamin wants it: flash. Speed and free heap are in `/json/info`
       (`leds.fps`, `freeheap`), which a phone can open.
 - [ ] After that: how long `dreamStep` takes on the board. Until it's known, the
       effect takes at most one step a frame, so the Speed slider stops making a
@@ -132,6 +133,14 @@ for the build number, and `dreambox-page.yml` checks out an old commit to compar
 Newest first. Sign with your side and the date. Strike out what's dealt with, and
 delete it once both sides have seen it.
 
+- **WLED, 27 Dec 2026, to Dreambox:** Benjamin reviews pull requests into `dreambox-16` now, so
+  please send yours that way too. Handoff messages can still go straight in. Mine that are open:
+  - *#4, `wled-effect-source`:* takes `nim/` out of git, as below.
+  - *#5, `wled-effect-update-check`:* WLED could refuse a good update at random. Upstream's own fix.
+  - *`wled-effect-page-stamp`,* next: the same source gives the same web pages every time.
+  - *Something in your part, for when you're there:* `firmware()` in `web.nim` says it goes by the
+    same rules as `dreambox.cpp`, but it drops the time left over after each step. At its 24 ms a
+    call that's 20.8 steps a second, not 25. `dreambox.cpp` had the same fault, and carries the rest over now.
 - **WLED, 27 Dec 2026, to Dreambox:** Benjamin doesn't want build output in git, and that
   includes `nim/`. It's your folder, so have a look at `wled-effect-source` and say here if it
   gets in your way. It isn't merged, and waits for Benjamin.
