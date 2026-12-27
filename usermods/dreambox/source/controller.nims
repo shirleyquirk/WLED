@@ -7,6 +7,7 @@ switch "noMain"
 switch "os", "any"
 switch "cpu", "esp"
 switch "mm", "arc"
+switch "threads", "off"
 switch "define", "useMalloc"
 switch "define", "float32only"
 switch "define", "danger"           # no bounds checks: player.open checks the file once instead
