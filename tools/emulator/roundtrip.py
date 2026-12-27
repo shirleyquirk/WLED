@@ -40,9 +40,13 @@ SETTINGS = {
     "ota": {"same-subnet": False},
     "um": {"AudioReactive": {"config": {"squelch": 17, "gain": 43, "AGC": 1}, "frequency": {"scale": 2}}},
 }
-# WLED takes passwords from its settings pages or this file, not with the rest.
+# WLED takes passwords with the settings, but keeps them in a file of their own and never gives them back.
 PASSWORDS = {
-    "nw": {"ins": [{"psk": "wifi-password"}]}, "ap": {"psk": "ap-password"}, "if": {"mqtt": {"psk": "mqtt-password"}, "hue": {"key": "hue-key"}},
+    "nw": {"ins": [{"ssid": "Some network", "psk": "wifi-password"}]}, "ap": {"psk": "ap-password"}, "if": {"mqtt": {"psk": "mqtt-password"}},
+    "ota": {"psk": "ota-password", "lock": False, "lock-wifi": True, "aota": False},
+}
+STORED_PASSWORDS = {
+    "nw": {"ins": [{"psk": "wifi-password"}]}, "ap": {"psk": "ap-password"}, "if": {"mqtt": {"psk": "mqtt-password"}, "hue": {"key": "api"}},
     "pin": "", "ota": {"pwd": "ota-password", "lock": False, "lock-wifi": True, "aota": False},
 }
 PRESETS = {
@@ -160,15 +164,16 @@ def main():
     print("Stock, set up")
     with Controller(flash) as wled:
         fresh = wled.json("/json/cfg")
+        wled.json("/json/cfg", PASSWORDS)
+        time.sleep(3)
         wled.json("/json/cfg", SETTINGS)
         time.sleep(3)
-        wled.post_file("/upload", "data", "/wsec.json", json.dumps(PASSWORDS).encode())
-        wled.post_file("/upload", "data", "/presets.json", json.dumps(PRESETS, ensure_ascii=False).encode())
-        wled.post_file("/upload", "data", "/ledmap1.json", b'{"n":"backwards","map":[%s]}' % b",".join(b"%d" % i for i in reversed(range(900))))
-        wled.post_file("/upload", "data", "/palette0.json", b'{"palette":[0,"ff0000",128,"00ff00",255,"0000ff"]}')
+        wled.upload("presets.json", json.dumps(PRESETS, ensure_ascii=False).encode())
+        wled.upload("ledmap1.json", b'{"n":"backwards","map":[%s]}' % b",".join(b"%d" % i for i in reversed(range(900))))
+        wled.upload("palette0.json", b'{"palette":[0,"ff0000",128,"00ff00",255,"0000ff"]}')
         for path in args.file:
             with open(path, "rb") as f:
-                wled.post_file("/upload", "data", "/" + os.path.basename(path), f.read())
+                wled.upload(os.path.basename(path), f.read())
         time.sleep(2)
     with Controller(flash) as wled:                   # from cold, so it's only what was stored
         time.sleep(4)
@@ -179,7 +184,7 @@ def main():
     for each in lost[:20]:
         print("        " + each)
     expect(stock_shows["ps"] == 1 and len(stock_shows["seg"]) == 2, "starts with its preset")
-    expect("wsec.json" in before and json.loads(before["wsec.json"]) == PASSWORDS,
+    expect("wsec.json" in before and json.loads(before["wsec.json"]) == STORED_PASSWORDS,
            "has the passwords")
     if args.ours_bin:
         accepts(flash, before, args.ours_bin, "takes our real firmware, whole, to start next")
