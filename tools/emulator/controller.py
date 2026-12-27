@@ -1,4 +1,7 @@
-"""An emulated WLED controller, whose flash is a file that outlives it. No LEDs, no Wi-Fi: see shim/."""
+"""Runs WLED on an emulated ESP32, in Espressif's QEMU, for tests to talk to.
+
+The network is an emulated Ethernet card, as this QEMU has no Wi-Fi, and there's no LED output: see shim/.
+"""
 import json, os, re, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 
 QEMU = os.environ.get("QEMU", "qemu-system-xtensa")
@@ -12,20 +15,38 @@ def free_port():
 
 
 class Controller:
-    """`with Controller(flash) as wled:` switches it on, and off at the end."""
+    """A QEMU process running WLED, and the local ports that lead to it.
 
-    def __init__(self, flash):
+    A context manager. Entering starts QEMU and waits until WLED answers over HTTP. Leaving kills QEMU,
+    also after an error, which frees the ports. The flash image is the caller's, and is kept.
+    """
+
+    def __init__(self, flash, udp=(), capture=None):
+        """
+        flash: path of a 4 MB image of the ESP32's flash chip: bootloader, firmware, settings and files.
+            build.sh makes one. QEMU writes to it, so what WLED stores is there the next time too.
+        udp: WLED's UDP ports to make reachable. `self.udp[port]` is the local port that leads to each.
+        capture: path of a file to record all network traffic in, in pcap format.
+        """
         self.flash, self.port, self.log = flash, free_port(), b""
+        self.udp = {port: free_port() for port in udp}
+        self.capture = capture
 
     def __enter__(self):
         self.qemu = subprocess.Popen(
             [QEMU, "-M", "esp32", "-display", "none", "-monitor", "none", "-serial", "stdio",
              "-drive", f"file={self.flash},if=mtd,format=raw",
              "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
-             "-nic", f"user,model=open_eth,hostfwd=tcp:127.0.0.1:{self.port}-:80"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+             "-nic", f"user,id=net,model=open_eth,hostfwd=tcp:127.0.0.1:{self.port}-:80"
+             + "".join(f",hostfwd=udp:127.0.0.1:{here}-:{there}" for there, here in self.udp.items())]
+            + (["-object", f"filter-dump,id=capture,netdev=net,file={self.capture}"] if self.capture else []),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self._listen, daemon=True).start()
-        self.wait()
+        try:
+            self.wait()
+        except BaseException:
+            self.__exit__()                           # Python doesn't, if entering fails
+            raise
         return self
 
     def __exit__(self, *_):
@@ -35,6 +56,11 @@ class Controller:
     def _listen(self):
         for piece in iter(lambda: self.qemu.stdout.read1(65536), b""):
             self.log += piece
+
+    def send_serial(self, data):
+        """Sends bytes to its serial port. What it answers ends up in `log`."""
+        self.qemu.stdin.write(data)
+        self.qemu.stdin.flush()
 
     def get(self, path, send=None, timeout=20):
         data = None if send is None else json.dumps(send).encode()
@@ -47,7 +73,7 @@ class Controller:
         return json.loads(self.get(path, send, timeout))
 
     def wait(self, seconds=120):
-        """Until it answers."""
+        """Waits until WLED answers over HTTP. Gives its /json/info."""
         end = time.time() + seconds
         while time.time() < end:
             try:
