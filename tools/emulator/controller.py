@@ -1,4 +1,5 @@
-"""An emulated WLED controller, whose flash is a file that outlives it. No LEDs, no Wi-Fi: see shim/."""
+"""An emulated WLED controller, whose flash is a file that outlives it. Its network is an emulated
+Ethernet card, as QEMU has no Wi-Fi, and it has no LED output: see shim/."""
 import json, os, re, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 
 QEMU = os.environ.get("QEMU", "qemu-system-xtensa")
@@ -42,8 +43,8 @@ class Controller:
         for piece in iter(lambda: self.qemu.stdout.read1(65536), b""):
             self.log += piece
 
-    def type(self, data):
-        """Into its serial port."""
+    def send_serial(self, data):
+        """Sends bytes to its serial port. What it answers ends up in `log`."""
         self.qemu.stdin.write(data)
         self.qemu.stdin.flush()
 

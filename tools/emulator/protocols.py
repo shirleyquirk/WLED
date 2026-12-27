@@ -14,15 +14,18 @@ COUNT = 30                                            # WLED's default
 GRADIENT = [(i * 8, 255 - i * 8, i) for i in range(COUNT)]
 
 
-def ddp(data):
+def ddp_packet(data):
+    """A DDP packet with these colours, 3 bytes a light, from the first light on."""
     return struct.pack(">BBBBIH", 0x41, 1, 0x0B, 1, 0, len(data)) + data
 
 
-def drgb(data):
+def drgb_packet(data):
+    """The same in WLED's own UDP format, DRGB."""
     return bytes([2, 2]) + data                       # back to normal after 2 seconds
 
 
-def sacn(data, universe=1):
+def sacn_packet(data, universe=1):
+    """The same in sACN (E1.31), which is DMX over a network."""
     data = data.ljust(512, b"\0")
     dmp = struct.pack(">HBBHHH", 0x7000 | (11 + len(data)), 2, 0xA1, 0, 1, len(data) + 1) + b"\0" + data
     frame = struct.pack(">HI64sBHBBH", 0x7000 | (77 + len(dmp)), 2, b"test", 100, 0, 1, 0, universe)
@@ -30,11 +33,11 @@ def sacn(data, universe=1):
     return root + frame + dmp
 
 
-def lights(wled):
-    """[(r, g, b), ...], or None if the serial port doesn't say."""
+def read_lights(wled):
+    """Asks WLED over serial what colour each light is now: [(r, g, b), ...], or None if it doesn't answer."""
     for _ in range(4):
         start = len(wled.log)
-        wled.type(b"l")
+        wled.send_serial(b"l")
         end = time.time() + 3
         while time.time() < end:
             for line in wled.log[start:].split(b"\n")[:-1]:
@@ -47,11 +50,11 @@ def lights(wled):
     return None
 
 
-def becomes(wled, want, seconds=8):
-    """Do the lights become this in time? Gives the last ones read."""
+def wait_for_lights(wled, want, seconds=8):
+    """Reads the lights until they are `want`, or time is up. Gives the last ones read."""
     end = time.time() + seconds
     while True:
-        now = lights(wled)
+        now = read_lights(wled)
         if now == want or time.time() > end:
             return now
         time.sleep(0.1)
@@ -66,7 +69,7 @@ def main(flash):
         print("ok  " if good else "FAIL", name, "" if good else got, flush=True)
 
     def expect(name, want):
-        now = becomes(wled, want)
+        now = wait_for_lights(wled, want)
         check(name, now == want, now and now[:3])
 
     solid = lambda *colour: [colour] * COUNT
@@ -77,17 +80,17 @@ def main(flash):
             send = lambda port, packet: udp.sendto(packet, ("127.0.0.1", wled.udp[port]))
             wled.get("/json/state", {"on": True, "bri": 255, "transition": 0, "seg": [{"id": 0, "fx": 0, "col": [[1, 2, 3]]}]})
             expect("JSON over HTTP", solid(1, 2, 3))
-            wled.type(b'{"seg":[{"id":0,"col":[[16,32,48]]}]}')
+            wled.send_serial(b'{"seg":[{"id":0,"col":[[16,32,48]]}]}')
             expect("JSON over serial", solid(16, 32, 48))
-            for name, port, packet in ("DDP", DDP, ddp(data)), ("UDP, DRGB", DRGB, drgb(data)), ("sACN", SACN, sacn(data)):
+            for name, port, packet in ("DDP", DDP, ddp_packet(data)), ("UDP, DRGB", DRGB, drgb_packet(data)), ("sACN", SACN, sacn_packet(data)):
                 send(port, packet)
                 expect(name, GRADIENT)
                 expect(f"{name}: back to normal when it stops", solid(16, 32, 48))
             wled.get("/json/state", {"seg": [{"id": 0, "fx": 9}]})
             time.sleep(1)
-            first = lights(wled)
+            first = read_lights(wled)
             time.sleep(0.5)
-            second = lights(wled)
+            second = read_lights(wled)
             check("an effect moves", first and second and first != second and len(set(first)) > 5, first and first[:3])
             check("it never crashed", b"Guru Meditation" not in wled.log and wled.log.count(b"\nAda") <= 1)
     return failed

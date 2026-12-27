@@ -21,14 +21,19 @@ Needs PlatformIO, Go 1.26 or newer for the web pages, and QEMU's libraries. No n
 |---|---|---|---|
 | `protocols.py` | Sets lights by JSON, serial, DDP, WLED's UDP and sACN, and reads them back | | yes |
 | `roundtrip.py` | Stock to ours and back, with every setting kept | two builds | yes |
-| `pages.py` | Opens WLED's pages, and fails if a script on one does | Chrome | no |
+| `pages.py` | Opens WLED's pages in a browser, and fails if a script on one does | Chromium of some kind, such as `chrome-headless-shell` | no |
 | `traffic.py` | Counts WLED's network traffic. It measures, and can't fail | | no |
 
 `controller.py` is what they share: an emulated controller whose flash is a file. `shim/` is built into
 the firmware: it makes Wi-Fi fail cleanly and gives WLED QEMU's Ethernet.
 
-**Not emulated:** Wi-Fi, and the LED output. So pins, colour order, signal timing and speed need a real board.
-Flash is also far slower than a real one, so load times mean nothing.
+**The network is emulated Ethernet, not Wi-Fi.** WLED's web, UDP and other network code runs as usual on top of it.
+Joining a Wi-Fi network, losing it, and WLED's own access point aren't tested.
+
+**The LED output isn't emulated.** Pins, colour order, signal timing and speed need a real board.
+
+**Don't time anything that uses storage.** Writing a file took 24 KB/s here, and `shim/` reads files by a
+shortcut, without which uploads timed out. Neither says how fast a real board is.
 
 ## Traffic, 27 Dec 2026
 

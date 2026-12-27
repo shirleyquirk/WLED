@@ -59,7 +59,8 @@ class Socket:
                 return None
 
 
-def listen(ws, seconds):
+def count_frames(ws, seconds):
+    """Listens, and counts the Peek frames that come."""
     end, frames = time.time() + seconds, 0
     while (left := end - time.time()) > 0:
         got = ws.receive(left)
@@ -67,8 +68,8 @@ def listen(ws, seconds):
     return f"{frames / seconds:.1f} frames/s shown"
 
 
-def stream(ws, seconds):
-    """As the Dreambox page sends: 25 frames/s in 2 pieces, a ping after each, at most 3 unanswered, 12 ms apart."""
+def stream_colours(ws, seconds):
+    """Sends colours as the Dreambox page does: 25 frames/s in 2 pieces, a ping after each, at most 3 unanswered, 12 ms apart."""
     pieces = [bytes([BINARY, 0x41 if at else 0x40, 0, 0x0B, 1]) + struct.pack(">IH", at, PIECE) + bytes(PIECE) for at in (0, PIECE)]
     start = time.time()
     last = sent = landed = 0
@@ -82,7 +83,7 @@ def stream(ws, seconds):
     return f"{landed / 2 / seconds:.1f} frames/s landed"
 
 
-def packets(capture):
+def read_capture(capture):
     """(time, size, start of the packet) for each."""
     with open(capture, "rb") as f:
         data = f.read()
@@ -95,7 +96,8 @@ def packets(capture):
         at += 16 + kept
 
 
-def kind(packet):
+def packet_kind(packet):
+    """Such as "TCP 80" or "ARP"."""
     if packet[12:14] == b"\x08\x06":
         return "ARP"
     if packet[12:14] != b"\x08\x00":
@@ -133,21 +135,21 @@ def main(flash, seconds):
             time.sleep(2)
             during("left alone", lambda: time.sleep(seconds))
             ws = Socket(wled.port)
-            listen(ws, 1)
-            during("page open", lambda: listen(ws, seconds))
+            count_frames(ws, 1)
+            during("page open", lambda: count_frames(ws, seconds))
             ws.send(TEXT, b'{"lv":true}')
-            during("Peek on", lambda: listen(ws, seconds))
+            during("Peek on", lambda: count_frames(ws, seconds))
             ws.send(TEXT, b'{"lv":false}')
-            listen(ws, 1)
-            during("a page streaming", lambda: stream(ws, seconds))
-        found = list(packets(capture))
+            count_frames(ws, 1)
+            during("a page streaming", lambda: stream_colours(ws, seconds))
+        found = list(read_capture(capture))
 
     # Only WLED sends from TCP port 80, so that packet's sender is its address.
-    mine = next(p[6:12] for _, _, p in found if kind(p) == "TCP 80" and p[14 + (p[14] & 15) * 4:][:2] == b"\0\x50")
+    mine = next(p[6:12] for _, _, p in found if packet_kind(p) == "TCP 80" and p[14 + (p[14] & 15) * 4:][:2] == b"\0\x50")
     for name, start, end, said in parts:
         print(f"{name}, {end - start:.0f} s" + (f": {said}" if said else ""))
         for way, ours in ("sent", True), ("received", False):
-            now = [(size, kind(p)) for at, size, p in found if start <= at <= end and (p[6:12] == mine) == ours]
+            now = [(size, packet_kind(p)) for at, size, p in found if start <= at <= end and (p[6:12] == mine) == ours]
             kinds = ", ".join(f"{k} x{n}" for k, n in collections.Counter(k for _, k in now).most_common())
             print(f"  {way:8} {len(now) / (end - start):6.2f} packets/s {sum(s for s, _ in now) * 8 / (end - start) / 1000:7.1f} kbit/s  {kinds}")
 

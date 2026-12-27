@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Opens WLED's own web pages in Chrome, and fails if a script on one does. For after changing tools/webui.
+"""Opens WLED's own web pages in a browser, and fails if a script on one does. For after changing tools/webui.
 
     pages.py FLASH.BIN        (from build.sh; it's copied first, not changed)
 
-CHROME names the browser, google-chrome if not set. It only loads the pages; it presses nothing.
+BROWSER names the browser, which has to be a Chromium of some kind. If not set, it's the first of
+chrome-headless-shell (the smallest), chromium and google-chrome that's installed.
+It only loads the pages; it presses nothing.
 """
 import os, re, shutil, subprocess, sys, tempfile
 from controller import Controller
 
-CHROME = os.environ.get("CHROME", "google-chrome")
+BROWSER = os.environ.get("BROWSER") or next(filter(shutil.which, ("chrome-headless-shell", "chromium", "google-chrome")), None)
+# Chromium won't start as root with its sandbox on, and containers often run as root.
+AS_ROOT = ["--no-sandbox"] if os.geteuid() == 0 else []
+# Some of the pages fetch scripts and pictures from other sites. They don't get them here, so only WLED's own are run.
+ONLY_WLED = ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]
 PAGES = ["?sliders", "settings", "settings/wifi", "settings/leds", "settings/2D", "settings/ui", "settings/sync",
          "settings/time", "settings/sec", "settings/um", "update", "edit", "cpal.htm"]
 
@@ -20,7 +26,7 @@ def main(flash):
             effects = [e for e in wled.json("/json/effects") if "RSVD" not in e]
             for page in PAGES:
                 shown = subprocess.run(
-                    [CHROME, "--headless", "--no-sandbox", "--disable-gpu", "--no-proxy-server", f"--user-data-dir={folder}/chrome",
+                    [BROWSER, "--headless", *AS_ROOT, *ONLY_WLED, f"--user-data-dir={folder}/browser",
                      "--enable-logging=stderr", "--virtual-time-budget=4000", "--timeout=9000", "--dump-dom",
                      f"http://127.0.0.1:{wled.port}/{page}"], capture_output=True, text=True, timeout=60)
                 wrong = re.findall(r'CONSOLE.*?"(.*Uncaught.*?)"', shown.stderr)
@@ -38,4 +44,6 @@ def main(flash):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
+    if not BROWSER:
+        raise SystemExit("No browser found. Set BROWSER.")
     sys.exit(1 if main(sys.argv[1]) else 0)
