@@ -1,0 +1,22 @@
+name: Haskell lights
+
+# An experiment: see haskell/README.md.
+
+on:
+  push:
+    paths: ['haskell/**', '.github/workflows/haskell-lights.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - run: sudo apt-get update && sudo apt-get install -y ghc
+      - run: make -C haskell check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: programs
+          path: haskell/build/programs.h
