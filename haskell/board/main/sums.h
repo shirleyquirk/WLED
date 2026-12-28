@@ -10,7 +10,7 @@ static inline float lower(float a, float b) { return a < b ? a : b; }
 static inline float higher(float a, float b) { return a > b ? a : b; }
 static inline float above(float a, float b) { return a > b ? 1.0f : 0.0f; }
 static inline float divide(float a, float b) { return b == 0.0f ? 0.0f : a / b; }
-static inline float root(float a) { return a > 0.0f ? sqrtf(a) : 0.0f; }
+static inline float root(float a) { return a > 0.0f ? __builtin_sqrtf(a) : 0.0f; }
 static inline float wave(float a) {             /* once round for every 1, within 0.0011 of sine */
     a -= whole(a + 0.5f);
     float s = a * (8.0f - 16.0f * fabsf(a));
