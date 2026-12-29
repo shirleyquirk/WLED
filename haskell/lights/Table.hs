@@ -18,7 +18,7 @@ find key (Fork _ evens odds) = find (key `div` 2) (if even key then evens else o
 -- | For a key that was certainly put there. If it's missing, that's a bug in this program and not in
 -- anyone's effect. It is the only place that may call 'error' (.hlint.yaml checks).
 require :: Int -> Table a -> a
-require key = fromMaybe (error ("bug: nothing stored for signal " ++ show key)) . find key
+require key = fromMaybe (error ("bug: nothing stored for number " ++ show key)) . find key
 
 put :: Int -> a -> Table a -> Table a
 put key new Empty = put key new (Fork Nothing Empty Empty)

@@ -12,11 +12,5 @@
     - {name: [unsafePerformIO, System.IO.Unsafe.unsafePerformIO], within: [Signal], message: "Only Signal.hs hides state, to share equal sums"}
     - {name: [trace, traceShow], within: [], message: "Left over from debugging"}
 
-# Ask before using these: they make types hard to read.
-- extensions:
-    - default: true
-    - {name: [GADTs, TypeFamilies, DataKinds, RankNTypes, FunctionalDependencies, UndecidableInstances, TemplateHaskell, RecordWildCards], within: []}
-
 # Turned up from advice to rules.
 - error: {name: Avoid restricted function}
-- error: {name: Avoid restricted extensions}

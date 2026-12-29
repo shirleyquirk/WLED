@@ -25,7 +25,7 @@ climb = palette ember (delay height (play ring (euclid 3 8)))
 
 -- | A loop: five ripples from five places.
 ripples :: Light
-ripples = palette ocean (named "water" (0.5 + 0.1 * sum [ripple (fromInteger number) | number <- [1 .. 5]]))
+ripples = palette ocean (named "water" (0.5 + 0.1 * sum (map ripple [1, 2, 3, 4, 5])))
   where
     ripple number = wave (4 * distanceTo (centre number) - phase speed)
     -- Five centres, evenly round a circle.

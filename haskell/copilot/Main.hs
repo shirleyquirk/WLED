@@ -22,7 +22,7 @@ lightX = extern "px" Nothing
 lightY = extern "py" Nothing
 lightHeight = extern "ph" Nothing
 
--- | Whether to name sums that are used twice with Copilot's 'local', or write them out again.
+-- | Whether to name operations that are used twice with Copilot's 'local', or write them out again.
 data Sharing = Local | Plain
 
 -- | Nothing if a signal needs something this experiment doesn't cover.
@@ -37,13 +37,13 @@ toStreams sharing outputs = do
       Just (Table.put (S.ident signal) stream streams)
 
 toStream :: Sharing -> Node (Stream Float) -> Maybe (Stream Float)
-toStream sharing sums = case sums of
+toStream sharing operation = case operation of
   Const number -> Just (constant number)
   Now -> Just now
   Place AxisX -> Just lightX
   Place AxisY -> Just lightY
   Place AxisHeight -> Just lightHeight
-  KnobNode it -> Just (extern (knobName it) Nothing)
+  KnobNode knob -> Just (extern (knobName knob) Nothing)
   Phase _ -> Just (extern "phase" Nothing)
   Named _ inner -> Just inner
   Unary op a -> unary op a

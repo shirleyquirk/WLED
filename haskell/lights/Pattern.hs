@@ -34,6 +34,7 @@ instance Functor Pattern where
       mapValue g event = event {value = g (value event)}
 
 -- | Things that can be moved about in time: patterns, signals and lights.
+-- How much slower has to be above 0.
 class InTime a where
   late :: Time -> a -> a
   slow :: Time -> a -> a
@@ -108,8 +109,11 @@ rev rhythm = rhythm {query = reversed}
 
 -- | Change the last of every so many cycles. An event belongs to the cycle it starts in.
 --
--- Limit, shared with 'rev': an event has to end in the cycle it starts in. A longer one, such as
--- `slow 2` makes, is missing from a span that lies outside its own cycle.
+-- Limit, shared with 'rev': an event has to end in the cycle it starts in. `slow` can make longer
+-- ones and `late` can push one over the edge, and then it goes missing from part of its time. So
+-- use those last: `late 0.25 (rev p)`, not `rev (late 0.25 p)`.
+--
+-- The count has to be 1 or more, or the program stops with "divide by zero".
 every :: Integer -> (Pattern a -> Pattern a) -> Pattern a -> Pattern a
 every count change usual = Pattern (count * lcm (cycles usual) (cycles changed)) $ \window ->
   [ event

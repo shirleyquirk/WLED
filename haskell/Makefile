@@ -5,7 +5,9 @@
 WARN = -Wall -Wincomplete-record-updates -Wincomplete-uni-patterns -Wmissing-export-lists -Werror
 # Which compiler. QuickCheck from Ubuntu needs Ubuntu's own: make check HC=/usr/bin/ghc
 HC = ghc
-GHC = $(HC) -O $(WARN)
+# Plain Haskell and one small extra. GHC turns on many more unless told not to.
+LANGUAGE = -XHaskell2010 -XDeriveTraversable
+GHC = $(HC) -O $(WARN) $(LANGUAGE)
 SOURCES = $(wildcard lights/*.hs test/*.hs copilot/*.hs microhs/*.hs) Sketch.hs
 
 check: build/programs.h laws sketch

@@ -8,6 +8,7 @@ import Signal
 data Light = Light {red, green, blue, cover :: Signal}
 
 instance Changes Light where
+  signalsIn light = [red light, green light, blue light, cover light]
   changeEach change light =
     Light
       { red = change (red light),
@@ -38,7 +39,8 @@ palette colours position =
     mix channel = sum [channel colour * nearness colourNo | (colourNo, colour) <- zip [0 ..] colours]
     nearness colourNo = higher 0 (1 - abs (scaled - fromInteger colourNo))
 
--- | Top first.
+-- | Top first. The lowest layer has to cover everything: if it doesn't, its colours still show
+-- at full strength.
 over, add :: Light -> Light -> Light
 over top below =
   Light

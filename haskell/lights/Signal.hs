@@ -1,7 +1,7 @@
 -- | Things that flow: a number that may depend on the time and on which light asks.
 --
 -- Haskell builds a Signal; it never runs on the board. What reaches the board is the finished
--- list of sums (see Program.hs).
+-- list of operations (see Program.hs).
 module Signal
   ( -- * Writing effects
     Signal,
@@ -65,16 +65,16 @@ import qualified Table
 
 -- What a signal is made of -------------------------------------------------
 
--- | One sum, and the signals it uses. Two signals with the same 'ident' are the same signal.
+-- | One operation, and the signals it uses. Two signals with the same 'ident' are the same signal.
 data Signal = Signal {ident :: Int, node :: Node Signal}
 
--- | `input` is what the sum works on: signals here, but their idents while looking for a sum
+-- | `input` is what the operation works on: signals here, but their idents while looking for one
 -- we already have.
 data Node input
-  = Const Double
+  = Const !Double
   | Now
   | Place Axis
-  | KnobNode Knob
+  | KnobNode !Knob
   | -- | Grows at the given speed, and never jumps when the speed changes.
     Phase input
   | -- | A handle to hook later. It does nothing by itself.
@@ -94,7 +94,7 @@ data UnaryOp = Sine | Root | Abs | Floor
 data BinaryOp = Add | Sub | Mul | Div | Min | Max | Above
   deriving (Eq, Show)
 
-data Knob = Knob {knobName :: String, knobStart, knobLowest, knobHighest :: Double}
+data Knob = Knob {knobName :: String, knobStart, knobLowest, knobHighest :: !Double}
   deriving (Eq)
 
 -- | How a note swells and fades. `sustain` is a brightness; the others are times.
@@ -112,7 +112,7 @@ instance Eq Rhythm where
 inputs :: Signal -> [Signal]
 inputs = toList . node
 
--- Equal sums become one signal, so shared work is done once ----------------
+-- Equal operations become one signal, so shared work is done once ----------------
 
 -- | Every signal made so far, sorted into buckets by the idents of their inputs.
 type Known = Table [(Node Int, Signal)]
@@ -121,7 +121,7 @@ type Known = Table [(Node Int, Signal)]
 known :: IORef (Int, Known)
 known = unsafePerformIO (newIORef (0, Table.empty))
 
--- | The signal for this sum: the one we already have, or a new one.
+-- | The signal for this operation: the one we already have, or a new one.
 --
 -- It keeps a hidden list, but the only thing that can be seen from outside is which ident a
 -- signal gets, and nothing may depend on that except whether two are equal.
@@ -130,8 +130,9 @@ intern :: Node Signal -> Signal
 intern new = unsafePerformIO $ do
   let shape = fmap ident new
       bucketNo = List.foldl' (\hash i -> (hash * 31 + i) `mod` 65521) 0 shape
-  -- Working out bucketNo makes all the inputs, which can add to `known`. So it has to come
-  -- before we read it, or we'd write back an old copy.
+  -- Haskell puts work off until it's needed, and making an input can add to `known`. So make
+  -- them all before reading it (`seq` means "work this out first"), or we'd write back an old
+  -- copy. The numbers inside a node are marked ! so that they are worked out by then too.
   (nextIdent, table) <- bucketNo `seq` readIORef known
   let bucket = fromMaybe [] (Table.find bucketNo table)
   case lookup shape bucket of
@@ -141,7 +142,7 @@ intern new = unsafePerformIO $ do
       writeIORef known (nextIdent + 1, Table.put bucketNo ((shape, signal) : bucket) table)
       return signal
 
--- Sums, worked out now if everything is already known ----------------------
+-- Operations, worked out now if everything is already known ----------------------
 
 evalUnary :: UnaryOp -> Double -> Double
 evalUnary op a = case op of
@@ -162,12 +163,12 @@ evalBinary op a b = case op of
 
 unary :: UnaryOp -> Signal -> Signal
 unary op a = case constant a of
-  Just known' -> lit (evalUnary op known')
+  Just number -> lit (evalUnary op number)
   Nothing -> intern (Unary op a)
 
 binary :: BinaryOp -> Signal -> Signal -> Signal
 binary op a b = case (op, constant a, constant b) of
-  (_, Just knownA, Just knownB) -> lit (evalBinary op knownA knownB)
+  (_, Just numberA, Just numberB) -> lit (evalBinary op numberA numberB)
   (Add, _, Just 0) -> a
   (Add, Just 0, _) -> b
   (Sub, _, Just 0) -> a
@@ -180,7 +181,7 @@ binary op a b = case (op, constant a, constant b) of
 
 constant :: Signal -> Maybe Double
 constant signal = case node signal of
-  Const known' -> Just known'
+  Const number -> Just number
   _ -> Nothing
 
 lit :: Double -> Signal
@@ -259,6 +260,9 @@ nextRhythm :: IORef Int
 nextRhythm = unsafePerformIO (newIORef 0)
 
 -- | A rhythm as brightness: each note swells and fades as the envelope says.
+--
+-- Each use keeps its own copy of the rhythm on the board, unless the compiler notices that two are
+-- the same. To be sure of sharing one, give it a name with `where`.
 {-# NOINLINE play #-}
 play :: Env -> Pattern Double -> Signal
 play envelope rhythm = unsafePerformIO $ do
@@ -279,41 +283,48 @@ reach outputs = reverse (snd (List.foldl' visit (Table.empty, []) outputs))
             (seenAfter, doneAfter) = List.foldl' visit (marked, done) (inputs signal)
          in (seenAfter, signal : doneAfter)
 
--- | Build a signal again from the bottom up. The function gets each sum with its new inputs.
-rewrite :: (Node Signal -> Signal) -> Signal -> Signal
-rewrite remake output = replacement output
+-- | Build a signal again from the bottom up. The function gets each operation with its new inputs.
+--
+-- All the parts of a light are done together, so that anything they share stays shared.
+rewrite :: (Changes a) => (Node Signal -> Signal) -> a -> a
+rewrite remake whatever = changeEach replacement whatever
   where
     replacement signal = Table.require (ident signal) replacements
-    replacements = List.foldl' addReplacement Table.empty (reach [output])
+    replacements = List.foldl' addReplacement Table.empty (reach (signalsIn whatever))
     addReplacement table signal =
       Table.put (ident signal) (remake (fmap (\input -> Table.require (ident input) table) (node signal))) table
 
--- | Make a sum from its parts, simplifying again as the new inputs may allow it.
+-- | Make an operation from its parts, simplifying again as the new inputs may allow it.
 rebuild :: Node Signal -> Signal
-rebuild sums = case sums of
+rebuild operation = case operation of
   Unary op a -> unary op a
   Binary op a b -> binary op a b
-  _ -> intern sums
+  _ -> intern operation
 
 -- | Use another clock. `at` is what the time becomes, and `speedup` is how fast that runs.
-retime :: (Signal -> Signal) -> Signal -> Signal -> Signal
-retime at speedup = rewrite $ \sums -> case sums of
+retime :: (Changes a) => (Signal -> Signal) -> Signal -> a -> a
+retime at speedup = rewrite $ \operation -> case operation of
   Now -> at time
   -- Exact for a steady speed; the board does not remember old speeds.
   Phase speed -> phase (speed * speedup) + speed * (at time - time * speedup)
-  _ -> rebuild sums
+  _ -> rebuild operation
 
-hookAll :: String -> (Signal -> Signal) -> Signal -> Signal
-hookAll name change = rewrite $ \sums -> case sums of
-  KnobNode it | knobName it == name -> clamp (lit (knobLowest it)) (lit (knobHighest it)) (change (intern sums))
+-- | Take over a knob, or change a named signal, in an effect that's already written.
+hook :: (Changes a) => String -> (Signal -> Signal) -> a -> a
+hook name change = rewrite $ \operation -> case operation of
+  KnobNode found
+    | knobName found == name ->
+        clamp (lit (knobLowest found)) (lit (knobHighest found)) (change (intern operation))
   Named itsName inner | itsName == name -> named itsName (change inner)
-  _ -> rebuild sums
+  _ -> rebuild operation
 
 -- | Anything made of signals: one signal, or the colours of a light.
 class Changes a where
+  signalsIn :: a -> [Signal]
   changeEach :: (Signal -> Signal) -> a -> a
 
 instance Changes Signal where
+  signalsIn signal = [signal]
   changeEach change = change
 
 instance InTime Signal where
@@ -323,14 +334,10 @@ instance InTime Signal where
 -- | What 'late' and 'slow' do for anything made of signals.
 lateBy, slowBy :: (Changes a) => Time -> a -> a
 lateBy wait = delay (fromRational wait)
-slowBy factor = changeEach (retime (* speedup) speedup)
+slowBy factor = retime (* speedup) speedup
   where
     speedup = fromRational (1 / factor)
 
 -- | Like 'late', but each light can be a different amount late.
 delay :: (Changes a) => Signal -> a -> a
-delay wait = changeEach (retime (subtract wait) 1)
-
--- | Take over a knob, or change a named signal, in an effect that's already written.
-hook :: (Changes a) => String -> (Signal -> Signal) -> a -> a
-hook name change = changeEach (hookAll name change)
+delay wait = retime (subtract wait) 1

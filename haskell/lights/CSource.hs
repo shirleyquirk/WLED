@@ -1,26 +1,31 @@
--- | The same sums as plain C, to compare with the player.
+-- | The same operations as plain C, to compare with the player.
 module CSource (cSource) where
 
 import Data.List (intercalate)
 import Program
 import Signal (BinaryOp (..), Envelope (..), UnaryOp (..))
+import Table (Table)
+import qualified Table
 
 cSource :: String -> Program -> String
-cSource name finished =
+cSource name compiled =
   unlines $
-    zipWith (tableLine name) [0 ..] (tables finished)
-      ++ ["static void " ++ name ++ "_c(const float *px, const float *py, const float *ph, int n, float now, float dt, const float *knob, float *phase, uint8_t *o) {"]
-      ++ zipWith declareShared [0 ..] (map number (constants finished) ++ ["now"] ++ knobNames)
-      ++ map (("  const float " ++) . statement) (perFrame finished)
+    zipWith (tableLine name) [0 ..] (tables compiled)
+      ++ ["static void " ++ name ++ "_c(" ++ intercalate ", " parameters ++ ") {"]
+      ++ zipWith declareShared [0 ..] (map number (constants compiled) ++ ["now"] ++ knobNames)
+      ++ map (("  const float " ++) . statement) (perFrame compiled)
       ++ ["  float " ++ concatMap (\slot -> slotName (PerLight slot) ++ ", ") ownSlots ++ "unused; (void)unused;"]
       ++ ["  for (int i = 0; i < n; i++, o += 3) {"]
-      ++ map (("    " ++) . statement) (perLight finished)
-      ++ zipWith outputLine [0 ..] (outputSlots finished)
+      ++ map (("    " ++) . statement) (perLight compiled)
+      ++ zipWith outputLine [0 ..] (outputSlots compiled)
       ++ ["  }", "}"]
   where
-    statement = stepStatement name (tables finished)
-    knobNames = ["knob[" ++ show knobNo ++ "]" | knobNo <- [0 .. length (knobs finished) - 1]]
-    ownSlots = [firstFreeSlot .. perLightCount finished - 1]
+    parameters =
+      ["const float *px", "const float *py", "const float *ph", "int n", "float now", "float dt"]
+        ++ ["const float *knob", "float *phase", "uint8_t *o"]
+    statement = stepStatement name (Table.fromPairs (zip [0 ..] (tables compiled)))
+    knobNames = ["knob[" ++ show knobNo ++ "]" | knobNo <- [0 .. length (knobs compiled) - 1]]
+    ownSlots = [firstFreeSlot .. perLightCount compiled - 1]
     declareShared slot initial = "  const float " ++ slotName (Shared slot) ++ " = " ++ initial ++ ";"
 
 tableLine :: String -> Int -> RhythmTable -> String
@@ -32,19 +37,19 @@ tableLine name tableNo table =
 outputLine :: Int -> Slot -> String
 outputLine channelNo slot = "    o[" ++ show channelNo ++ "] = (uint8_t)(" ++ slotName slot ++ " * 255.0f + 0.5f);"
 
-stepStatement :: String -> [RhythmTable] -> Step -> String
-stepStatement name rhythmTables step = case step of
-  UnaryStep answer op a -> assign answer (unaryText op (slotName a))
-  BinaryStep answer op a b -> assign answer (binaryText op (slotName a) (slotName b))
-  PhaseStep answer speed phaseNo -> assign answer ("(phase[" ++ show phaseNo ++ "] += " ++ slotName speed ++ " * dt)")
-  PlayStep answer tableNo clock envelope -> assign answer (playText tableNo clock envelope)
+stepStatement :: String -> Table RhythmTable -> Step -> String
+stepStatement name rhythmTables (Step answer work) = slotName answer ++ " = " ++ expression ++ ";"
   where
-    assign answer expression = slotName answer ++ " = " ++ expression ++ ";"
+    expression = case work of
+      UnaryStep op a -> unaryText op (slotName a)
+      BinaryStep op a b -> binaryText op (slotName a) (slotName b)
+      PhaseStep speed phaseNo -> "(phase[" ++ show phaseNo ++ "] += " ++ slotName speed ++ " * dt)"
+      PlayStep tableNo clock envelope -> playText tableNo clock envelope
     playText tableNo clock (Env attackSlot decaySlot sustainSlot releaseSlot) =
-      call "play" $
-        [tableName name tableNo]
-          ++ concat [[show (length (notes table)), show (period table)] | table <- take 1 (drop tableNo rhythmTables)]
-          ++ map slotName [clock, attackSlot, decaySlot, sustainSlot, releaseSlot]
+      let table = Table.require tableNo rhythmTables
+       in call "play" $
+            [tableName name tableNo, show (length (notes table)), show (period table)]
+              ++ map slotName [clock, attackSlot, decaySlot, sustainSlot, releaseSlot]
 
 binaryText :: BinaryOp -> String -> String -> String
 binaryText op a b = case op of

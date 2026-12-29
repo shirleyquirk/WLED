@@ -30,7 +30,9 @@ advancePhases :: [Signal] -> Double -> Table Double -> Double -> Table Double
 advancePhases signals frameTime before now = List.foldl' advance Table.empty signals
   where
     advance after signal = case node signal of
-      Phase speed -> Table.put (ident signal) (phaseSoFar before signal + frameTime * speedOf after speed) after
+      Phase speed ->
+        let grown = phaseSoFar before signal + frameTime * speedOf after speed
+         in Table.put (ident signal) grown after
       _ -> after
     speedOf after speed = Table.require (ident speed) (evaluate signals now after (Position 0 0 0))
 
@@ -48,7 +50,7 @@ evaluate signals now phases position = List.foldl' addValue Table.empty signals
       Place AxisX -> atX position
       Place AxisY -> atY position
       Place AxisHeight -> atHeight position
-      KnobNode it -> knobStart it
+      KnobNode knobIn -> knobStart knobIn
       Phase _ -> phaseSoFar phases signal
       Named _ inner -> valueAt inner
       Unary op a -> evalUnary op (valueAt a)
@@ -63,7 +65,10 @@ loudest rhythm now envelope = maximum (0 : map brightness (query rhythm recent))
   where
     -- Notes that were let go may still be ringing.
     recent = Span (toRational (now - release envelope)) (toRational now)
-    brightness note = value note * level envelope (fromRational (stop note - start note)) (now - fromRational (start note))
+    brightness note =
+      let held = fromRational (stop note - start note)
+          age = now - fromRational (start note)
+       in value note * level envelope held age
 
 -- | How far a note has swelled, from how long it's held and how long ago it began.
 level :: Envelope Double -> Double -> Double -> Double

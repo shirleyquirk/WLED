@@ -5,33 +5,33 @@ import Program
 import Signal (BinaryOp (..), Envelope (..), Knob (..), UnaryOp (..))
 
 bytes :: Program -> [Int]
-bytes finished =
+bytes compiled =
   header
     ++ short (length frameCode)
     ++ short (length lightCode)
-    ++ concatMap float (constants finished)
-    ++ concatMap knobBytes (knobs finished)
-    ++ concatMap tableBytes (tables finished)
+    ++ concatMap float (constants compiled)
+    ++ concatMap knobBytes (knobs compiled)
+    ++ concatMap tableBytes (tables compiled)
     ++ frameCode
     ++ lightCode
-    ++ map slotByte (outputSlots finished)
+    ++ map slotByte (outputSlots compiled)
     ++ [0]
   where
-    frameCode = concatMap stepBytes (perFrame finished)
-    lightCode = concatMap stepBytes (perLight finished)
+    frameCode = concatMap stepBytes (perFrame compiled)
+    lightCode = concatMap stepBytes (perLight compiled)
     header =
       [ 76, -- the letter L, so the board can tell it's a light
-        sharedCount finished,
-        perLightCount finished,
-        length (knobs finished),
-        phaseCount finished,
-        length (tables finished),
-        length (constants finished),
+        sharedCount compiled,
+        perLightCount compiled,
+        length (knobs compiled),
+        phaseCount compiled,
+        length (tables compiled),
+        length (constants compiled),
         0
       ]
 
 knobBytes :: Knob -> [Int]
-knobBytes it = concatMap float [knobStart it, knobLowest it, knobHighest it]
+knobBytes knob = concatMap float [knobStart knob, knobLowest knob, knobHighest knob]
 
 tableBytes :: RhythmTable -> [Int]
 tableBytes table =
@@ -41,12 +41,13 @@ tableBytes table =
 
 -- | Always a whole number of 4 bytes: what to do, where the answer goes, and what it works on.
 stepBytes :: Step -> [Int]
-stepBytes step = case step of
-  PhaseStep answer speed phaseNo -> [0, slotByte answer, slotByte speed, phaseNo]
-  BinaryStep answer op a b -> [binaryCode op, slotByte answer, slotByte a, slotByte b]
-  UnaryStep answer op a -> [unaryCode op, slotByte answer, slotByte a, 0]
-  PlayStep answer tableNo clock (Env attackSlot decaySlot sustainSlot releaseSlot) ->
-    [12, slotByte answer, slotByte clock, tableNo] ++ map slotByte [attackSlot, decaySlot, sustainSlot, releaseSlot]
+stepBytes (Step answer work) = case work of
+  PhaseStep speed phaseNo -> [0, slotByte answer, slotByte speed, phaseNo]
+  BinaryStep op a b -> [binaryCode op, slotByte answer, slotByte a, slotByte b]
+  UnaryStep op a -> [unaryCode op, slotByte answer, slotByte a, 0]
+  PlayStep tableNo clock (Env attackSlot decaySlot sustainSlot releaseSlot) ->
+    [12, slotByte answer, slotByte clock, tableNo]
+      ++ map slotByte [attackSlot, decaySlot, sustainSlot, releaseSlot]
 
 binaryCode :: BinaryOp -> Int
 binaryCode op = case op of
