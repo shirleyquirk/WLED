@@ -31,7 +31,8 @@ examples =
       spans (rev (late (3 / 4) half)) (Span 0 0) === [(-1 / 4, 1 / 4)],
       -- Three cycles long, and still there when we ask about its middle.
       spans (every 1 id (slow 3 a)) (Span (3 / 2) (5 / 3)) === [(0, 3)],
-      spans (every 1 (slow 3) a) (Span (3 / 2) (5 / 3)) === [(0, 3)],
+      spans (every 1 (slow 3) a) (Span (5 / 2) (8 / 3)) === [(0, 3)],
+      longest (stack [a, slow 3 b]) === 3,
       spans (rev (slow 3 a)) (Span (-3 / 2) (-5 / 4)) === [(-2, 1)],
       begins (late (1 / 4) a) === [(1 / 4, 'a'), (5 / 4, 'a')],
       begins (slow 2 ab) === [(0, 'a'), (1, 'b')],
