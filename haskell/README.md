@@ -9,6 +9,7 @@ fixes there, and has not been merged with them. The code here is not in that sty
 | Where | What |
 |---|---|
 | `lights/Effects.hs` | **Start here.** Ripples, comets with trails, fire, and all of them layered |
+| `lights/Halftone.hs` | The preview's Halftone: spots on dithering, and a moving mapping. Right, but too big for the board's player. `make halftone` draws it |
 | `lights/Chained.hs` | The same thing written with dots, dollars and ampersands |
 | `lights/Light.hs` | Colours, canvases, layers, mappings, and `remember`, which gives trails and neighbours |
 | `lights/Pattern.hs` | Things that happen: Tidal's idea, written from scratch |

@@ -17,7 +17,13 @@ mhs: build/shows.h
 	cmp build/shows.h build/mhs/shows.h
 	cmp build/expected.txt build/mhs/expected.txt
 
+# One frame of the preview's Halftone, by the slow reference: the board can't run it yet.
+halftone:
+	mkdir -p build
+	ghc -O $(WARN) -ilights -outputdir build/halftone.o -o build/draw-halftone lights/DrawHalftone.hs
+	./build/draw-halftone
+
 clean:
 	rm -rf build
 
-.PHONY: check mhs clean
+.PHONY: check mhs halftone clean
