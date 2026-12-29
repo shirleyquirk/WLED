@@ -18,8 +18,8 @@ What follows describes that prototype. Its patch format isn't the plan any more.
 - What's sent to a board is a small, checked program. The Haskell never leaves the page.
 - The engine here becomes the player's ready-compiled blocks: trail, resize, crush, spots. Each block also has a plain
   Haskell meaning, and a test that the two agree.
-- Why blocks are needed: `haskell/lights/Halftone.hs`, on branch `haskell-halftone`, draws the pinned preview's Halftone
-  correctly, but it's too big for the player.
+- That works on the emulated ESP32: `haskell-canvas` has spots and error diffusion as such blocks, and its Halftone takes
+  771 thousand instructions a frame. Written only in small sums (`haskell-halftone`), it was too big for the player.
 - Sliders come from the knobs named in the text. Which LFO, MIDI control or OSC address moves a knob is kept
   outside the text, so changing it needs no compiling.
 - MIDI and OSC end at the board, not in the page: iPhone browsers have no Web MIDI, and no browser takes raw OSC.
