@@ -1,0 +1,27 @@
+<!doctype html><script type="module">
+import { ConsoleStdout, Directory, File, OpenFile, PreopenDirectory, WASI } from "./wasi/index.js";
+import { DyLDBrowserHost, main } from "./dyld.mjs";
+const t0 = performance.now(), T = () => ((performance.now() - t0) / 1000).toFixed(2), log = m => console.log(T() + "s " + m);
+const root = new PreopenDirectory("/", []);
+const mk = (path) => { let d = root.dir ?? root; for (const p of path) { let n = d.contents.get(p); if (!n) d.contents.set(p, n = new Directory([])); d = n; } return d; };
+const buf = new Uint8Array(await (await fetch("rootfs.tar")).arrayBuffer()); log("fetched " + buf.length);
+const str = (a, n) => { let e = a; while (e < a + n && buf[e]) e++; return new TextDecoder().decode(buf.subarray(a, e)); };
+let long = null, links = 0;
+for (let o = 0; o < buf.length && buf[o];) {
+  let name = long ?? (str(o + 345, 155) ? str(o + 345, 155) + "/" : "") + str(o, 100); long = null;
+  const size = parseInt(str(o + 124, 12), 8) || 0, type = String.fromCharCode(buf[o + 156]), body = buf.subarray(o + 512, o + 512 + size);
+  if (type === "x") { const m = new TextDecoder().decode(body).match(/\d+ path=(.*)\n/); if (m) long = m[1]; }
+  else if (type === "L") long = str(o + 512, size);
+  else { const p = name.split("/").filter(s => s && s !== "."); if (type === "5") mk(p); else if (type === "0" || type === "\0") mk(p.slice(0, -1)).contents.set(p.at(-1), new File(body, { readonly: true })); else links++; }
+  o += 512 + Math.ceil(size / 512) * 512;
+}
+const lib = mk(["lib"]);
+for (const f of (await (await fetch("lib/list")).text()).split("\n").filter(Boolean)) mk(["lib", ...f.split("/").slice(0, -1)]).contents.set(f.split("/").at(-1), new File(new Uint8Array(await (await fetch("lib/" + f)).arrayBuffer())));
+log("unpacked, links " + links);
+const lines = [];
+const dyld = await main({ rpc: new DyLDBrowserHost({ rootfs: root, stdout: m => log("out: " + m), stderr: m => log("err: " + m) }),
+  searchDirs: ["/tmp/clib", "/tmp/hslib/lib/wasm32-wasi-ghc-9.14.0.20251031-inplace"], mainSoPath: "/tmp/libplayground001.so", args: ["libplayground001.so", "+RTS", "-c", "-RTS"], isIserv: false });
+log("linked"); const run = await dyld.exportFuncs.myMain("/tmp/hslib/lib"); log("GHC ready");
+window.go = async (args, src) => { const a = performance.now(); try { await run(args, src); } catch (e) { log("threw " + e); } const s = ((performance.now() - a) / 1000).toFixed(2); log("run took " + s + "s; page memory " + Math.round((performance.memory?.usedJSHeapSize ?? 0) / 1e6) + " MB"); return s; };
+window.ready = true; log("ready");
+</script>

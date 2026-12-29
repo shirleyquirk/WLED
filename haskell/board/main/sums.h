@@ -31,3 +31,17 @@ static inline float play(const float *e, int n, float period, float t, float a, 
     }
     return best;
 }
+/* Random at whole numbers, smooth between them. */
+static inline float speck(int u, int v) {
+    uint32_t h = (uint32_t)u * 374761393u + (uint32_t)v * 668265263u;
+    h = (h ^ h >> 13) * 1274126177u;
+    return (float)((h ^ h >> 16) >> 16) * (1.0f / 65535.0f);
+}
+static inline float noise(float u, float v) {
+    if (!(fabsf(u) < 8388608.0f && fabsf(v) < 8388608.0f)) return 0.0f;
+    float fu = whole(u), fv = whole(v); int iu = (int)fu, iv = (int)fv;
+    fu = u - fu; fv = v - fv; fu = fu * fu * (3 - 2 * fu); fv = fv * fv * (3 - 2 * fv);
+    float a = speck(iu, iv), b = speck(iu, iv + 1);
+    a += (speck(iu + 1, iv) - a) * fu; b += (speck(iu + 1, iv + 1) - b) * fu;
+    return a + (b - a) * fv;
+}

@@ -9,12 +9,18 @@ import Pattern
 import Table
 
 data Op
-  = Const Double | Now | Place Int            -- Place: 0 x, 1 y, 2 height
+  = Const Double | Now | Here Int             -- Here: where the question is asked, as 0, 1, 2
   | Knob String Double Double Double          -- name, start value, lowest, highest
   | Phase                                     -- grows at the given speed, never jumps
   | Named String
   | Add | Sub | Mul | Div | Min | Max | Above | Sine | Root | Abs | Floor
+  | Noise                                     -- smooth and random, 0 to 1, over a plane
   | Play Int (Pattern Double)                 -- time, attack, decay, sustain, release
+  | Look Int Memory                           -- a part (red, green, blue, cover) of a canvas, at two places
+
+-- A canvas that is kept from one tick to the next: how many cells across, and how to work out
+-- each cell. That may look at any canvas, including its own last tick.
+data Memory = Memory { name :: [Int], across :: Int, cell :: [Signal] }
 
 data Signal = Signal { ident :: Int, op :: Op, args :: [Signal] }
 
@@ -22,12 +28,13 @@ data Signal = Signal { ident :: Int, op :: Op, args :: [Signal] }
 
 key :: Op -> (Int, [Double], String)
 key o = case o of
-  Const x -> (0, [x], ""); Now -> (1, [], ""); Place i -> (2, [fromIntegral i], "")
+  Const x -> (0, [x], ""); Now -> (1, [], ""); Here i -> (2, [fromIntegral i], "")
   Knob n a b c -> (3, [a, b, c], n); Phase -> (4, [], ""); Named n -> (5, [], n)
   Add -> (6, [], ""); Sub -> (7, [], ""); Mul -> (8, [], ""); Div -> (9, [], "")
   Min -> (10, [], ""); Max -> (11, [], ""); Above -> (12, [], ""); Sine -> (13, [], "")
   Root -> (14, [], ""); Abs -> (15, [], ""); Floor -> (16, [], "")
-  Play n _ -> (17, [fromIntegral n], "")
+  Play n _ -> (17, [fromIntegral n], ""); Noise -> (18, [], "")
+  Look i m -> (19, map fromIntegral (i : name m), "")
 
 type Known = Table [((Int, [Double], String), [Int], Signal)]
 
@@ -101,12 +108,11 @@ instance Fractional Signal where
   a / b = make Div [a, b]                     -- dividing by nothing gives nothing
   fromRational = lit . fromRational
 
-time, x, y, height, radius :: Signal
-time   = node Now []
-x      = node (Place 0) []
-y      = node (Place 1) []
-height = node (Place 2) []
-radius = root (x * x + y * y)
+time :: Signal
+time = node Now []
+
+noise :: Signal -> Signal -> Signal
+noise u v = node Noise [u, v]
 
 knob :: String -> Double -> (Double, Double) -> Signal
 knob name begin (low, high) = node (Knob name begin low high) []
@@ -142,9 +148,14 @@ data Env = Env { attack, decay, sustain, release :: Signal }
 {-# NOINLINE play #-}
 play :: Env -> Pattern Double -> Signal
 play (Env a d s r) p = unsafePerformIO $ do
+  n <- newName
+  return (node (Play n p) [time, a, d, s, r])
+
+newName :: IO Int
+newName = do
   n <- readIORef fresh
   writeIORef fresh (n + 1)
-  return (node (Play n p) [time, a, d, s, r])
+  return n
 
 -- Changing a finished effect from outside --------------------------------------
 
@@ -166,6 +177,7 @@ retime at speedup = rewrite $ \s new -> case op s of
   Now   -> at time
   -- Exact for a steady speed; the board does not remember old speeds.
   Phase -> let v = head new in node Phase [v * speedup] + v * (at time - time * speedup)
+  Look _ _ -> error "a canvas remembers only its last tick, so it can't be moved in time: move what goes into it"
   _     -> rebuild s new
 
 rebuild :: Signal -> [Signal] -> Signal
@@ -173,10 +185,12 @@ rebuild s new = case op s of
   o | null (args s) -> s
     | otherwise     -> make o new
 
-hookAll :: String -> (Signal -> Signal) -> [Signal] -> [Signal]
-hookAll name f = rewrite $ \s new -> case op s of
-  Knob n _ low high | n == name -> clamp (lit low) (lit high) (f s)
-  Named n | n == name -> node (Named n) [f (head new)]
+hookAll :: Int -> String -> (Signal -> Signal) -> [Signal] -> [Signal]
+hookAll tag name' f = rewrite $ \s new -> case op s of
+  Knob n _ low high | n == name' -> clamp (lit low) (lit high) (f s)
+  Named n | n == name' -> node (Named n) [f (head new)]
+  -- Hooks reach inside canvases too. The changed canvas gets a name of its own.
+  Look i m -> node (Look i m { name = tag : name m, cell = hookAll tag name' f (cell m) }) new
   _ -> rebuild s new
 
 -- One signal, or the three colours of a light: anything made of signals.
@@ -186,6 +200,9 @@ class Changes a where
 instance Changes Signal where
   change f s = head (f [s])
 
+instance Changes b => Changes (a -> b) where
+  change f g = change f . g
+
 instance InTime Signal where
   late d = change (retime (subtract (fromRational d)) 1)
   slow k = change (retime (* fromRational (1 / k)) (fromRational (1 / k)))
@@ -193,5 +210,14 @@ instance InTime Signal where
 delay :: Changes a => Signal -> a -> a        -- each light a different amount late
 delay d = change (retime (subtract d) 1)
 
-hook :: Changes a => String -> (Signal -> Signal) -> a -> a
-hook name f = change (hookAll name f)
+-- Hook a knob, or any value that was given a name. Taking the knob itself means a typing
+-- mistake is caught; hookNamed takes a string, so there it isn't.
+hook :: Changes a => Signal -> (Signal -> Signal) -> a -> a
+hook target = case op target of
+  Knob n _ _ _ -> hookNamed n
+  Named n      -> hookNamed n
+  _            -> error "only a knob or a named value can be hooked"
+
+{-# NOINLINE hookNamed #-}
+hookNamed :: Changes a => String -> (Signal -> Signal) -> a -> a
+hookNamed name' f = change (hookAll (unsafePerformIO newName) name' f)

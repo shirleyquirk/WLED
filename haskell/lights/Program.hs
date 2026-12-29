@@ -1,7 +1,7 @@
 -- Turns a finished Light into what the board runs: a list of sums done once a
 -- frame, a list done for every light, and the rhythms as short tables. There are no
 -- jumps, so the board can check it, and know its cost, before running it.
-module Program (Program(..), program, bytes, cSource) where
+module Program (Program(..), Show'(..), Pass(..), passes, compile, showBytes, program, bytes) where
 
 import Data.List (partition, sortBy)
 import Pattern
@@ -11,15 +11,44 @@ import Table
 
 data Where = S Int | V Int deriving Eq        -- the same for every light, or one for each
 
-data Step = Step Int Where [Where] | PlayStep Where Where Int [Where]
+data Step = Step Int Where [Where] | PlayStep Where Where Int [Where] | LookStep Where [Where] Int Int
+
+-- A show is a list of passes, each its own program. All but the last fill a canvas, in an order
+-- where a canvas is ready before anything else looks at it. The last colours the real lights.
+data Pass = Pass { size :: Int, outputs :: [Signal], called :: [Int] }
+newtype Show' = Show' [(Int, Program)]
+
+passes :: Layer -> [Pass]
+passes layer = reverse (Pass 0 top [] : snd (foldl visit ([], []) (memories top)))
+  where
+    Light r g b c = layer (Place (here 0) (here 1) (here 2))
+    here i = node (Here i) []
+    top = [ clamp 0 1 (v * c) | v <- [r, g, b] ]
+    memories ss = [ m | s <- reach ss, Look _ m <- [op s] ]
+    visit (seen, done) m
+      | name m `elem` seen = (seen, done)
+      | otherwise = let cells = map (clamp 0 1) (cell m)
+                        (seen', done') = foldl visit (name m : seen, done) (memories cells)
+                    in (seen', Pass (across m) cells (name m) : done')
+
+compile :: Layer -> Show'
+compile layer = Show' [ (size p, program names (outputs p)) | p <- ps ]
+  where ps = passes layer
+        names = map called ps
+
+showBytes :: Show' -> [Int]
+showBytes (Show' ps) = [83, length ps, 0, 0] ++ concat
+  [ [length b `mod` 256, length b `div` 256, n, 0] ++ b
+  | (n, p) <- ps, let b = pad (bytes p) ]
+  where pad b = b ++ replicate ((-length b) `mod` 4) 0
 
 data Program = Program
   { consts :: [Double], knobs :: [(String, Double, Double, Double)]
   , tables :: [(Integer, [(Double, Double, Double)])]
   , phases, scalars, vectors :: Int, perFrame, perLight :: [Step], out :: [Where] }
 
-program :: Light -> Program
-program (Light r g b c) = Program
+program :: [[Int]] -> [Signal] -> Program
+program canvases wanted = Program
   { consts = [ v | Const v <- map op cs ]
   , knobs = [ (n, v, lo, hi) | Knob n v lo hi <- map op ks ]
   , tables = map (table . fst) plays
@@ -30,12 +59,13 @@ program (Light r g b c) = Program
   , perLight = lightSteps
   , out = map (at finals) outs }
   where
-    outs = rewrite plain [ clamp 0 1 (v * c) | v <- [r, g, b] ]
-    plain s new = case op s of { Named _ -> head new; _ -> rebuild s new }
+    outs = rewrite plain wanted
+    plain s new = case op s of { Named _ -> head new; Look _ _ -> node (op s) new; _ -> rebuild s new }
     nodes = reach outs
-    varies = foldl (\t s -> put (ident s) (isPlace s || any (look t) (args s)) t) empty nodes
-    isPlace s = case op s of { Place _ -> True; _ -> False }
+    varies = foldl (\t s -> put (ident s) (isPlace s || isLook s || any (look t) (args s)) t) empty nodes
+    isPlace s = case op s of { Here _ -> True; _ -> False }
     look t s = maybe (error "lost a signal") id (find (ident s) t)
+    isLook s = case op s of { Look _ _ -> True; _ -> False }
     isConst s = case op s of { Const _ -> True; _ -> False }
     isKnob s = case op s of { Knob _ _ _ _ -> True; _ -> False }
     isNow s = case op s of { Now -> True; _ -> False }
@@ -58,13 +88,14 @@ program (Light r g b c) = Program
                | otherwise -> error "an envelope has to be the same for every light"
       Phase | look varies (head (args s)) -> error "a phase needs the same speed for every light: use delay"
             | otherwise -> Step 0 d (as ++ [S (index s ps)])
+      Look i m -> LookStep d as i (length (takeWhile (/= name m) canvases))
       o -> Step (code o) d as
 
     -- Reuse a slot once nothing later needs it.
     work = filter (not . isPlace) lights
     lastUse = foldl (\t (i, s) -> foldl (\t' a -> put (ident a) i t') t (args s)) empty (zip [0 :: Int ..] work)
     keep = foldl (\t s -> put (ident s) () t) empty outs
-    placed = foldl (\t s -> case op s of { Place i -> put (ident s) (V i) t; _ -> t }) homes lights
+    placed = foldl (\t s -> case op s of { Here i -> put (ident s) (V i) t; _ -> t }) homes lights
     (finals, _, most', backwards) = foldl assign (placed, [], 3, []) (zip [0 ..] work)
     lightSteps = reverse backwards
     assign (t, free, top, done) (i, s) =
@@ -102,7 +133,7 @@ atMost s = maybe (error "a release needs a limit: use a number, a knob or clamp"
 code :: Op -> Int
 code o = case o of
   Add -> 1; Sub -> 2; Mul -> 3; Div -> 4; Min -> 5; Max -> 6; Above -> 7
-  Sine -> 8; Root -> 9; Abs -> 10; Floor -> 11
+  Sine -> 8; Root -> 9; Abs -> 10; Floor -> 11; Noise -> 14
   _ -> error "not a sum"
 
 -- For the board ----------------------------------------------------------------
@@ -117,13 +148,15 @@ bytes p
       ++ concat [ concatMap float [v, lo, hi] | (_, v, lo, hi) <- knobs p ]
       ++ concat [ float (fromInteger n) ++ short (length es) ++ [0, 0]
                   ++ concat [ concatMap float [a, b, v] | (a, b, v) <- es ] | (n, es) <- tables p ]
-      ++ pf ++ pl ++ map place (out p) ++ [0]
+      ++ pf ++ pl ++ take 4 (map place (out p) ++ [0])
   where pf = concatMap enc (perFrame p)
         pl = concatMap enc (perLight p)
         short n = [n `mod` 256, n `div` 256]
         place (S i) = i
         place (V i) = 224 + i
         enc (Step o d as) = take 4 (o : place d : map place as ++ [0])
+        enc (LookStep d [u, v] i n) = [13, place d, place u, place v, n, i, 0, 0]
+        enc (LookStep _ _ _ _) = error "a canvas is flat"
         enc (PlayStep d t n es) = [12, place d, place t, n] ++ map place es
 
 float :: Double -> [Int]
@@ -134,34 +167,3 @@ float v
         e' = e + 150
         bits = (if m < 0 then 2 ^ (31 :: Int) else 0) + toInteger e' * 2 ^ (23 :: Int) + abs m - 2 ^ (23 :: Int)
 
--- For comparison: the same sums as plain C ----------------------------------------
-
-cSource :: String -> Program -> String
-cSource name p = unlines $
-  [ "static const float " ++ name ++ "_t" ++ show i ++ "[] = {" ++ concat [ f v ++ "," | (a, b, c) <- es, v <- [a, b, c] ] ++ "};"
-  | (i, (_, es)) <- zip [0 :: Int ..] (tables p) ] ++
-  [ "static void " ++ name ++ "_c(const float *px, const float *py, const float *ph, int n, float now, float dt, const float *knob, float *phase, uint8_t *o) {" ] ++
-  [ "  const float s" ++ show i ++ " = " ++ f v ++ ";" | (i, v) <- zip [0 :: Int ..] (consts p) ] ++
-  [ "  const float s" ++ show nc ++ " = now;" ] ++
-  [ "  const float s" ++ show (nc + 1 + i) ++ " = knob[" ++ show i ++ "];" | i <- [0 .. length (knobs p) - 1] ] ++
-  map (("  const float " ++) . stmt) (perFrame p) ++
-  [ "  float " ++ concat [ "v" ++ show i ++ ", " | i <- [3 .. vectors p - 1] ] ++ "unused; (void)unused;" ] ++
-  [ "  for (int i = 0; i < n; i++, o += 3) {" ] ++
-  map (("    " ++) . stmt) (perLight p) ++
-  [ "    o[" ++ show i ++ "] = (uint8_t)(" ++ nm w ++ " * 255.0f + 0.5f);" | (i, w) <- zip [0 :: Int ..] (out p) ] ++
-  [ "  }", "}" ]
-  where
-    nc = length (consts p)
-    f v = "(float)" ++ show v
-    nm (S i) = "s" ++ show i
-    nm (V 0) = "px[i]"; nm (V 1) = "py[i]"; nm (V 2) = "ph[i]"
-    nm (V i) = "v" ++ show i
-    stmt (PlayStep d t n es) = nm d ++ " = play(" ++ name ++ "_t" ++ show n ++ ", " ++ show (length (snd (tables p !! n)))
-      ++ ", " ++ show (fst (tables p !! n)) ++ ", " ++ nm t ++ concatMap ((", " ++) . nm) es ++ ");"
-    stmt (Step 0 d [a, S i]) = nm d ++ " = (phase[" ++ show i ++ "] += " ++ nm a ++ " * dt);"
-    stmt (Step o d as) = nm d ++ " = " ++ expr o (map nm as) ++ ";"
-    expr o [a, b] = case o of
-      1 -> a ++ " + " ++ b; 2 -> a ++ " - " ++ b; 3 -> a ++ " * " ++ b
-      _ -> (["divide", "lower", "higher", "above"] !! (o - 4)) ++ "(" ++ a ++ ", " ++ b ++ ")"
-    expr o [a] = (["wave", "root", "fabsf", "whole"] !! (o - 8)) ++ "(" ++ a ++ ")"
-    expr _ _ = error "not a sum"

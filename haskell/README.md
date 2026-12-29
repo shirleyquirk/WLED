@@ -6,56 +6,60 @@ Effects written in real Haskell. **Nothing here is agreed, and nothing merges.**
 
 | Where | What |
 |---|---|
-| `lights/Effects.hs` | **Start here.** Four effects |
+| `lights/Effects.hs` | **Start here.** Ripples, comets with trails, fire, and all of them layered |
+| `lights/Chained.hs` | The same thing written with dots, dollars and ampersands |
+| `lights/Light.hs` | Colours, canvases, layers, mappings, and `remember`, which gives trails and neighbours |
 | `lights/Pattern.hs` | Things that happen: Tidal's idea, written from scratch |
 | `lights/Signal.hs` | Things that flow, envelopes, delays, and hooks from outside |
-| `lights/Light.hs` | Colours and layers |
-| `lights/Program.hs` | Turns an effect into a list of sums for the board, or into C |
+| `lights/Program.hs` | Turns an effect into a short program for the board |
 | `lights/Reference.hs` | The slow, obvious meaning, to check against |
-| `board/main/player.c` | Checks and runs that list on the ESP32 |
-| `copilot/Main.hs` | The same effects through NASA's Copilot |
+| `board/main/player.c` | Checks that program and runs it on the ESP32 |
+| `tidal/FromTidal.hs` | Rhythms from Tidal's own library. GPL-3.0, so kept apart, and not part of the build |
+| `browser/` | GHC itself in a page, compiling effects |
+| `copilot/` | The same ideas through NASA's Copilot; `canvas/` is a blur with memory |
+| `mistakes/run.sh`, `nim/` | Which mistakes the compiler catches, and a sketch of the same language in Nim |
 | `microhs/` | How MicroHs was tried: in wasm, and on the chip itself |
 | `Sketch.hs` | The first sketch, where everything is an ordinary function |
 
-## How it works
+## The shape of it
 
-`Signal` is a number that may depend on time and on which light is asking. Adding two makes a bigger sum; it
-isn't worked out until the board does it. Haskell's laziness, lists and recursion are all used up
-before that. What's left has no loops or jumps, so the board can check it and know its cost before running it.
+1. A **picture** is a colour for every point of a canvas. It has no size and no pixels.
+2. `remember` keeps a canvas from one tick to the next, and works out the next one from the last. Trails, blur, fire
+   and feedback are all that one idea.
+3. A **mapping**, such as `fromAbove`, turns a picture into a **layer**: a colour for every place in the room.
+4. **Layers** meet with `over`, `add` or `lighten`. Pictures can too, before they're mapped.
+
+The board gets this as a program of 300 to 1,600 bytes, once, and then makes every frame itself. It only draws the
+canvases that `remember` needs. Everything else is worked out just where a light is.
 
 ## Limits
 
 - `if`, `<` and pattern matching don't work on a `Signal`, as its value isn't known yet. Use `choose` and `above`.
   Getting it wrong is a type error.
 - Recursion has to stop at a depth known beforehand.
-- No noise, sound or touch input yet. No fire or trails: a light can't see its neighbours.
-- `delay` on a `phase` is exact only while the speed is steady.
-- Time is a 32-bit float on the board, so after a day it moves in steps of 8 ms.
-- Not run on a real board, only an emulated ESP32.
+- A remembered canvas can't be delayed, as only its last tick is kept. That stops the build, but the types don't catch it.
+- Everything ticks with the frame, so trails are shorter at a higher frame rate. The Nim prototype has fixed ticks; this doesn't.
+- No sound or touch input yet. Not run on a real board, only an emulated ESP32.
 
-## Measured, 28 December 2026
+## Measured, 29 December 2026
 
-Emulated ESP32, 812 lights, thousands of instructions a frame. One core at 25 frames a second has about 3,800,
-if an instruction takes 2.5 cycles, which is a guess. Counts, not times: no real board yet.
+Emulated ESP32, 812 lights. One core at 25 frames a second has about 3,800 thousand instructions a frame, if an
+instruction takes 2.5 cycles, which is a guess.
 
-| Effect | Sent to the board | Player | Same sums as C | Through Copilot |
-|---|---|---|---|---|
-| climb | 300 bytes | 478 | 122 | |
-| ripples | 444 bytes | 1,055 | 487 | 860 |
-| fractal | 432 bytes | 859 | 150 | |
-| tree, two layers and hooks | 972 bytes | 1,654 | 700 | |
+| Effect | Sent to the board | Canvas memory | Thousand instructions a frame |
+|---|---|---|---|
+| climb | 308 bytes | none | 432 |
+| ripples | 452 bytes | none | 944 |
+| comets, with trails | 336 bytes | 14.9 KB | 1,050 |
+| fire | 588 bytes | 9.3 KB | 1,468 |
+| tree: fire over comets over ripples | 1,604 bytes | 24.4 KB | 3,485 |
 
-- **Player:** 4 KB of code, 4.9 KB of memory. Checking and loading a program takes about 6 thousand instructions.
-- **Against the reference:** player and C are both within 1 step of 255. Of 200,000 damaged programs,
-  each was refused or, for the sample that was run, did no harm (address and undefined-behaviour checks on).
-- **Copilot 4.8.2:** `step()` works out one light, and shared sums are written out again each time they're used. The
-  C for ripples is 63 KB of source, which gcc folds back to 1 KB of code. Each extra level of recursion doubles the
-  source: 3.5, 18.7 and 79 KB for 1, 3 and 5 levels. `local` cuts the last to 20 KB. Its `sinf` and `sqrtf` were
-  swapped for ours (`copilot/fair.h`) to compare like with like.
-- **MicroHs 0.18.6 on the chip:** `microhs/OnChip.hs`, time as a Float, takes 1,115 thousand instructions for *one*
-  light. With exact fractions it runs out of its 108 KB heap. Needs small fixes to its `esp32/config.h`:
-  `stdbool.h`, `WANT_IMATH 0`, and 13,500 cells, as the biggest free piece of memory is 128 KB.
-- **`Sketch.hs` in wasm (node 22):** GHC 9.14 0.22 s. MicroHs about 18 s, including compiling it. Same pictures.
-- **All of `lights/`:** GHC 9.14 to wasm builds in 1.5 s, giving 1.2 MB (0.5 MB gzipped). MicroHs's compiler running in wasm
-  takes 10 to 14 s to compile and run it, and its output is byte for byte the same as GHC's.
-- Not measured: GHC's JavaScript backend, and GHC itself running in a browser (a 49 MB download).
+- **Ready-compiled blocks** (`board/compiled-blocks.c`): the fire canvas takes 1,091 in the player and 318 as compiled C.
+  The comets canvas takes 681 and 106.
+- **GHC 9.14 in Chrome:** a 49 MB download, 255 MB unpacked, 0.5 GB of page memory. Ready in 3.5 s from this machine
+  (already unpacked; not over a network). Then about 1.4 s an edit, nearly all of it rebuilding `lights/` each time.
+- **Tidal 1.10.4's core** compiles unchanged with GHC 9.4, and `FromTidal.hs` makes a 740-byte show from it. In the browser it
+  doesn't build yet: the ready-made bundle has no `parsec`, and can't run the C preprocessor.
+- **Copilot** can keep a canvas: a stream that repeats after exactly one canvas. A blur with memory matches the plain
+  sums away from the edges, where it wraps round.
+- Yesterday's figures for plain C, Copilot and MicroHs are in this file at commit e41ed23.
