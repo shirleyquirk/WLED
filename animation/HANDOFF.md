@@ -14,7 +14,8 @@ that branch. It should be a tag, but this container can't push tags.
 
 What follows describes that prototype. Its patch format isn't the plan any more. The proposal, not agreed:
 
-- Effects are written in Haskell (`haskell/`, branch `haskell-canvas`), where everything is a function from a spot to a value.
+- Benjamin dropped "everything is a function from a spot to a value" on 29 December: it's a graph. Branch `graph-sketch`,
+  folder `graph/`, tries that: kinds of wire (numbers, hits, shapes, grids, lights), written as text, a node a line.
 - What's sent to a board is a small, checked program. The Haskell never leaves the page.
 - The engine here becomes the player's ready-compiled blocks: trail, resize, crush, spots. Each block also has a plain
   Haskell meaning, and a test that the two agree.
