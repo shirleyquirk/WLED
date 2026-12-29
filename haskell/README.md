@@ -32,8 +32,8 @@ before that. What's left has no loops or jumps, so the board can check it and kn
 - `if`, `<` and pattern matching don't work on a `Signal`, as its value isn't known yet. Use `choose` and `above`.
   Getting it wrong is a type error.
 - Recursion has to stop at a depth known beforehand.
-- `rev` and `every` need notes that end in the cycle they start in. `slow` can make longer ones and `late` can push one
-  over the edge, and then the board can be badly wrong. Use those last: `late 0.25 (rev p)`, not `rev (late 0.25 p)`.
+- `rev` and `every` go by the cycle a note starts in. So `rev` turns round a note that runs over the end of its cycle
+  into one that runs over the start, and `every` changes the whole of a long note or none of it.
 - The lowest layer has to cover everything. Below a half-clear layer, colours come out too strong.
 - No noise, sound or touch input yet. No fire or trails: a light can't see its neighbours.
 - `delay` on a `phase` is exact only while the speed is steady.

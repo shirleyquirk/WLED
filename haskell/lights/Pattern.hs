@@ -26,7 +26,13 @@ data Span = Span {from, to :: Time}
 data Event a = Event {start, stop :: Time, value :: a}
   deriving (Eq, Show)
 
-data Pattern a = Pattern {cycles :: Integer, query :: Span -> [Event a]}
+data Pattern a = Pattern
+  { -- | How many cycles until it repeats.
+    cycles :: Integer,
+    -- | No event lasts longer than this. It says how far away one can start and still be heard.
+    longest :: Time,
+    query :: Span -> [Event a]
+  }
 
 instance Functor Pattern where
   fmap f rhythm = rhythm {query = map (mapValue f) . query rhythm}
@@ -48,6 +54,7 @@ instance InTime (Pattern a) where
     Pattern
       { -- The fewest whole cycles that hold a whole number of repeats.
         cycles = numerator (fromInteger (cycles rhythm) * factor),
+        longest = longest rhythm * factor,
         query = retimed (* factor) (/ factor) rhythm
       }
 
@@ -67,12 +74,9 @@ touches event (Span begin end) = start event <= end && stop event > begin
 cyclesIn :: Span -> [Integer]
 cyclesIn (Span begin end) = [floor begin .. floor end]
 
-oneCycle :: Integer -> Span
-oneCycle cycleNo = Span (fromInteger cycleNo) (fromInteger cycleNo + 1)
-
 -- | One cycle of equal steps, repeated forever. Nothing is a rest.
 steps :: [Maybe a] -> Pattern a
-steps slots = Pattern 1 $ \window ->
+steps slots = Pattern 1 1 $ \window ->
   [ event
     | cycleNo <- cyclesIn window,
       (slotNo, Just v) <- zip [0 ..] slots,
@@ -91,37 +95,53 @@ euclid hits count = steps [if isHit step then Just 1 else Nothing | step <- [0 .
 
 -- | All at once.
 stack :: [Pattern a] -> Pattern a
-stack layers = Pattern (foldr (lcm . cycles) 1 layers) (\window -> concatMap (`query` window) layers)
+stack layers =
+  Pattern
+    { cycles = foldr (lcm . cycles) 1 layers,
+      longest = foldr (max . longest) 0 layers,
+      query = \window -> concatMap (`query` window) layers
+    }
 
--- | Each cycle backwards. See 'every' for its limit.
+-- | Each cycle backwards. An event belongs to the cycle it starts in, so one that runs over the
+-- end of its cycle runs over the beginning once it's turned round.
 rev :: Pattern a -> Pattern a
 rev rhythm = rhythm {query = reversed}
   where
     reversed window =
       [ event
-        | cycleNo <- cyclesIn window,
-          Event oldStart oldStop v <- query rhythm (oneCycle cycleNo),
-          floor oldStart == cycleNo,
-          let mirror t = 2 * fromInteger cycleNo + 1 - t,
-          let event = Event (mirror oldStop) (mirror oldStart) v,
+        | -- Turned round, an event can reach back from a later cycle.
+          cycleNo <- cyclesIn window {to = to window + longest rhythm},
+          event <- map (turnRound cycleNo) (startingIn cycleNo rhythm),
           event `touches` window
       ]
+    turnRound cycleNo event =
+      event {start = mirror cycleNo (stop event), stop = mirror cycleNo (start event)}
+    -- The start of the cycle becomes its end, and the other way about.
+    mirror cycleNo t = 2 * fromInteger cycleNo + 1 - t
 
 -- | Change the last of every so many cycles. An event belongs to the cycle it starts in.
 --
--- Limit, shared with 'rev': an event has to end in the cycle it starts in. `slow` can make longer
--- ones and `late` can push one over the edge, and then it goes missing from part of its time. So
--- use those last: `late 0.25 (rev p)`, not `rev (late 0.25 p)`.
---
 -- The count has to be 1 or more, or the program stops with "divide by zero".
 every :: Integer -> (Pattern a -> Pattern a) -> Pattern a -> Pattern a
-every count change usual = Pattern (count * lcm (cycles usual) (cycles changed)) $ \window ->
-  [ event
-    | cycleNo <- cyclesIn window,
-      let current = if cycleNo `mod` count == count - 1 then changed else usual,
-      event <- query current (oneCycle cycleNo),
-      floor (start event) == cycleNo,
-      event `touches` window
-  ]
+every count change usual =
+  Pattern
+    { cycles = count * lcm (cycles usual) (cycles changed),
+      longest = longestEither,
+      query = \window ->
+        [ event
+          | -- One that began in an earlier cycle can still be going.
+            cycleNo <- cyclesIn window {from = from window - longestEither},
+            event <- startingIn cycleNo (if isLast cycleNo then changed else usual),
+            event `touches` window
+        ]
+    }
   where
     changed = change usual
+    longestEither = max (longest usual) (longest changed)
+    isLast cycleNo = cycleNo `mod` count == count - 1
+
+-- | The events that start in one cycle.
+startingIn :: Integer -> Pattern a -> [Event a]
+startingIn cycleNo rhythm = [event | event <- query rhythm wholeCycle, floor (start event) == cycleNo]
+  where
+    wholeCycle = Span (fromInteger cycleNo) (fromInteger cycleNo + 1)

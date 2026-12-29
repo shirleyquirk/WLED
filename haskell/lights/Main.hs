@@ -5,9 +5,10 @@ import CSource (cSource)
 import Effects (effects)
 import Encode (bytes)
 import Light (Light, rgb)
+import Pattern (InTime (..), euclid, every, rev, steps)
 import Program (Program (..), explain, firstFreeSlot, program)
 import Reference (Position (..), frames)
-import Signal (clamp, x, y)
+import Signal (Envelope (..), clamp, play, x, y)
 import System.Exit (exitFailure)
 
 main :: IO ()
@@ -18,12 +19,20 @@ main = case traverse build tried of
     writeFile "expected.txt" (unlines (concatMap (expectedRows . snd) tried))
     mapM_ (putStrLn . uncurry summary) built
 
--- | The effects, and one that isn't pretty but needs its colours kept while others are worked out.
+-- | The effects, and some that aren't pretty but were once wrong or easily could be.
 tried :: [(String, Light)]
-tried = effects ++ [("keeps", rgb slope (held * y) (held * x * y + 0.2))]
+tried = effects ++ [("keeps", keeps), ("runsover", grey runsOver), ("long", grey long)]
   where
+    grey signal = rgb signal signal signal
+    -- Its colours have to be kept while others are worked out.
+    keeps = rgb slope (held * y) (held * x * y + 0.2)
     slope = 0.5 + x
     held = clamp 0 1 slope
+    -- Notes that run over the end of a cycle, turned round.
+    runsOver = play soft (rev (late (3 / 16) (euclid 3 8)))
+    -- Notes longer than a cycle, some of them turned round.
+    long = play soft (every 2 rev (slow 3 (steps [Just 1, Just 0.5])))
+    soft = Env {attack = 0.05, decay = 0.3, sustain = 0.4, release = 0.2}
 
 build :: (String, Light) -> Either String (String, Program)
 build (name, light) = case program light of

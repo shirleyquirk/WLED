@@ -243,12 +243,12 @@ rhythmTable (rhythm, releaseTime)
   | cycles (rhythmPattern rhythm) < 1 = Left RhythmGoesBackwards
   | otherwise = do
       longestRing <- maybe (Left ReleaseHasNoLimit) Right (upperLimit releaseTime)
-      let Pattern count events = rhythmPattern rhythm
+      let count = cycles (rhythmPattern rhythm)
           end = fromInteger count
           window = Span (negate (toRational longestRing)) (fromInteger count)
           heard note = noteStart note < end && noteStop note + longestRing > 0
           toNote event = Note (fromRational (start event)) (fromRational (stop event)) (value event)
-      Right (RhythmTable count (sortOn noteStart (filter heard (map toNote (events window)))))
+      Right (RhythmTable count (sortOn noteStart (filter heard (map toNote (query (rhythmPattern rhythm) window)))))
 
 -- | The most a signal can ever be, if that's plain from how it's made.
 upperLimit :: Signal -> Maybe Double

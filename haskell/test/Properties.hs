@@ -27,6 +27,12 @@ examples =
       begins ab === [(0, 'a'), (1 / 2, 'b'), (1, 'a'), (3 / 2, 'b')],
       begins (rev ab) === [(0, 'b'), (1 / 2, 'a'), (1, 'b'), (3 / 2, 'a')],
       begins (every 2 rev ab) === [(0, 'a'), (1 / 2, 'b'), (1, 'b'), (3 / 2, 'a')],
+      -- A note that runs over the end of its cycle runs over the start once it's turned round.
+      spans (rev (late (3 / 4) half)) (Span 0 0) === [(-1 / 4, 1 / 4)],
+      -- Three cycles long, and still there when we ask about its middle.
+      spans (every 1 id (slow 3 a)) (Span (3 / 2) (5 / 3)) === [(0, 3)],
+      spans (every 1 (slow 3) a) (Span (3 / 2) (5 / 3)) === [(0, 3)],
+      spans (rev (slow 3 a)) (Span (-3 / 2) (-5 / 4)) === [(-2, 1)],
       begins (late (1 / 4) a) === [(1 / 4, 'a'), (5 / 4, 'a')],
       begins (slow 2 ab) === [(0, 'a'), (1, 'b')],
       begins (fast 2 a) === [(0, 'a'), (1 / 2, 'a'), (1, 'a'), (3 / 2, 'a')],
@@ -42,6 +48,8 @@ examples =
     a = steps [Just 'a']
     b = steps [Just 'b']
     ab = steps [Just 'a', Just 'b']
+    half = steps [Just 'a', Nothing]
+    spans rhythm window = [(start event, stop event) | event <- query rhythm window]
 
 signalExamples :: Property
 signalExamples =
@@ -104,26 +112,30 @@ cook recipe = case recipe of
 basic :: Gen Recipe
 basic = Slots <$> (choose' (1, 6) >>= flip vectorOf arbitrary)
 
--- | 'rev' and 'every' need events that end in the cycle they start in, so they come before
--- anything that moves or stretches events. That limit is written down in Pattern.hs.
+-- | Rhythms whose notes all end in the cycle they start in.
 tidy :: Gen Recipe
-tidy = sized grow
-  where
-    grow size
-      | size <= 1 = basic
-      | otherwise =
-          oneof
-            [ basic,
-              Faster <$> choose' (1, 4) <*> smaller,
-              Stack <$> smaller <*> smaller,
-              Rev <$> smaller,
-              EveryRev <$> choose' (1, 4) <*> smaller
-            ]
-      where
-        smaller = grow (size `div` 3)
+tidy = sized (grow [])
 
+-- | Any rhythm: its notes can be longer than a cycle, or run over into the next one.
 anyRhythm :: Gen Recipe
-anyRhythm = oneof [tidy, Late <$> moment <*> tidy, Slower <$> choose' (1, 3) <*> tidy]
+anyRhythm = sized (grow [\inner -> Late <$> moment <*> inner, \inner -> Slower <$> choose' (1, 3) <*> inner])
+
+-- | A recipe of about this size, from the usual ingredients and some extra ones.
+grow :: [Gen Recipe -> Gen Recipe] -> Int -> Gen Recipe
+grow extras size
+  | size <= 1 = basic
+  | otherwise =
+      oneof
+        ( [ basic,
+            Faster <$> choose' (1, 4) <*> smaller,
+            Stack <$> smaller <*> smaller,
+            Rev <$> smaller,
+            EveryRev <$> choose' (1, 4) <*> smaller
+          ]
+            ++ map ($ smaller) extras
+        )
+  where
+    smaller = grow extras (size `div` 3)
 
 moment :: Gen Rational
 moment = (\top bottom -> fromInteger top / fromInteger bottom) <$> choose' (-40, 40) <*> choose' (1, 12)
@@ -136,16 +148,20 @@ asked rhythm begin end = sort [(start event, stop event, value event) | event <-
 
 -- Laws of patterns ---------------------------------------------------------
 
--- | Cutting a span in two finds the same events, though one that touches both parts comes twice.
-cutting :: Property
-cutting = forAll ((,) <$> anyRhythm <*> vectorOf 3 moment) $ \(recipe, moments) -> case sort moments of
-  [begin, middle, end] ->
-    let ask = asked (cook recipe)
-        found events event = event `elem` events
-        entire = ask begin end
-        parts = ask begin middle ++ ask middle end
-     in begin < end ==> all (found entire) parts && all (found parts) entire
+-- | Asking about less time finds the same events, apart from those that don't touch it.
+narrowing :: Property
+narrowing = forAll ((,) <$> anyRhythm <*> vectorOf 4 moment) $ \(recipe, moments) -> case sort moments of
+  [wideBegin, begin, end, wideEnd] ->
+    let touching (from', to', _) = from' <= end && to' > begin
+     in asked (cook recipe) begin end === filter touching (asked (cook recipe) wideBegin wideEnd)
   _ -> property False
+
+-- | 'rev' and 'every' trust `longest` to say how far away to look.
+longestIsTrue :: Property
+longestIsTrue = forAll ((,) <$> anyRhythm <*> moment) $ \(recipe, begin) ->
+  let rhythm = cook recipe
+      lengths = [stop event - start event | event <- query rhythm (Span begin (begin + 4))]
+   in counterexample (show (longest rhythm, lengths)) (all (<= longest rhythm) lengths)
 
 -- | The board keeps one time round, so `cycles` has to be true.
 comesRound :: Property
@@ -222,9 +238,9 @@ tooBig what light = case program light of
 
 -- | The longest a note can ring decides how far back the table has to look.
 ringsFor :: Signal -> [Double]
-ringsFor longest = either (const []) (concatMap (map noteStart . notes) . tables) (program (grey light))
+ringsFor ringTime = either (const []) (concatMap (map noteStart . notes) . tables) (program (grey light))
   where
-    light = play steady {release = longest} (steps [Just 1])
+    light = play steady {release = ringTime} (steps [Just 1])
 
 releaseLimits :: Property
 releaseLimits =
@@ -249,7 +265,8 @@ main = do
         ("what signals mean", signalExamples),
         ("colours share a rhythm", sharedByColours),
         ("different signals stay different", ownIdents),
-        ("cutting a span in two", cutting),
+        ("asking about less time", narrowing),
+        ("the longest is the longest", longestIsTrue),
         ("coming round again", comesRound),
         ("rev twice", revTwice),
         ("slow then fast", slowThenFast),
