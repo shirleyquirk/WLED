@@ -21,7 +21,7 @@ static void fire(float now) { enum { n = 24 }; for (int j = 0; j < n; j++) for (
     float g = v < -.85f ? higher(0, lower(1, 3*noise(u*4, now*3) - .8f)) : 0; for (int p = 0; p < 4; p++) back[j*n+i][p] = higher(q[p] * .2325f, p == 3 ? 1 : g); } f4 *t = front; front = back; back = t; }
 static void trail(float now) { enum { n = 30 }; float si = wave(now/2), co = wave(now/2+.25f); for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) { float u = fabsf((2*i+1)/(float)n-1), v = (2*j+1)/(float)n-1;
     float a = u*co - v*si - .6f, b = u*si + v*co, g = higher(0, lower(1, 1.3f - 6*root(a*a+b*b))); float s4[4] = {1,.8f,.4f,g}; for (int p = 0; p < 4; p++) back[j*n+i][p] = higher(s4[p], front[j*n+i][p]*.9f); } f4 *t = front; front = back; back = t; }
-#define PLAY(name) { showLoad(&s, name##_b, sizeof name##_b); int64_t t = esp_timer_get_time(); for (int k = 0; k < T; k++) showTick(&s, k*.7f, .04f, X, Y, H, 1, rgb); a = (esp_timer_get_time()-t)/4/T; showFree(&s); }
+#define PLAY(name) { showLoad(&s, name##_b, sizeof name##_b, 1); int64_t t = esp_timer_get_time(); for (int k = 0; k < T; k++) showTick(&s, k*.7f, .04f, X, Y, H, 1, rgb); a = (esp_timer_get_time()-t)/4/T; showFree(&s); }
 #define REAL(name) { int64_t t = esp_timer_get_time(); for (int k = 0; k < T; k++) name(k*.7f); b = (esp_timer_get_time()-t)/4/T; }
 volatile float sink;
 void app_main(void) { long long a, b; PLAY(fire) REAL(fire) sink = front[99][1]; printf("BENCH fire canvas: player %lld, compiled %lld\n", a, b); PLAY(comets) REAL(trail) sink = front[99][1]; printf("BENCH comets canvas: player %lld, compiled %lld\nBENCH done\n", a, b); }

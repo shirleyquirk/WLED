@@ -73,23 +73,64 @@ mirror (Point u v) = Point (abs u) v
 
 -- The past, and the neighbours -------------------------------------------------------
 
--- One idea gives trails, blur, fire and feedback: the next picture, worked out from the last one.
+-- One block, for any node: this tick's values, worked out from the last tick's. The first argument
+-- says where values are kept: over a canvas, one for every light, or a single one for the whole show.
+data Keep at = Keep Grid at (at -> [Signal])
+
+canvas :: Int -> Keep Point
+canvas n = Keep (Cells n) (Point (node (Here 0) []) (node (Here 1) [])) (\(Point u v) -> [u, v])
+
+everyLight :: Keep Place                      -- lights have no neighbours, so this is always your own
+everyLight = Keep Lights (Place (node (Here 0) []) (node (Here 1) []) (node (Here 2) [])) (const [])
+
+single :: Keep ()
+single = Keep (Cells 1) () (const [0, 0])
+
+-- What can be kept: anything made of up to four signals, each from 0 to 1.
+class Parts a where
+  parts :: a -> [Signal]
+  built :: [Signal] -> a
+instance Parts Signal where { parts s = [s]; built = head }
+instance Parts Light where
+  parts (Light r g b c) = [r, g, b, c]
+  built ps = case ps of { r : g : b : c : _ -> Light r g b c; _ -> error "a light has four parts" }
+
 {-# NOINLINE remember #-}
-remember :: Int -> (Picture -> Picture) -> Picture
-remember n f = unsafePerformIO $ do
+remember :: Parts a => Keep at -> ((at -> a) -> at -> a) -> at -> a
+remember (Keep where' here flat) f = unsafePerformIO $ do
   k <- newName
-  let memory = Memory [k] n [red now, green now, blue now, cover now]
-      now = f before (Point (node (Here 0) []) (node (Here 1) []))
-      before (Point u v) = Light (at 0) (at 1) (at 2) (at 3)
-        where at i = node (Look i memory) [u, v]
-  return before
+  let first = Memory [k] where' (parts (f before here))
+      before at = built [ node (Look i first) (flat at) | i <- [0 .. 3] ]
+      memory = same first
+  return (\at -> built [ node (Look i memory) (flat at) | i <- [0 .. 3] ])
 
 dim :: Signal -> Light -> Light
 dim k (Light r g b c) = Light (r * k) (g * k) (b * k) (c * k)
 
 trail :: Signal -> Picture -> Picture
-trail k p = remember 30 $ \before -> p `lighten` dim k . before
+trail k p = remember (canvas 30) $ \before -> p `lighten` dim k . before
 
-soft :: Signal -> Picture -> Picture              -- a mix of four neighbours
-soft d p at = dim 0.25 (foldr1 plus [ p (shift u v at) | (u, v) <- [(d, 0), (-d, 0), (0, d), (0, -d)] ])
-  where plus (Light r g b c) (Light r' g' b' c') = Light (r + r') (g + g') (b + b') (c + c')
+-- Draw it once and look it up after that: for a picture that costs a lot and gets asked for often.
+drawn :: Parts a => Int -> (Point -> a) -> Point -> a
+drawn n p = remember (canvas n) (const p)
+
+-- A mix of nearby points, each with a weight. Only a canvas has nearby points.
+kernel :: Parts a => [(Signal, Signal, Signal)] -> (Point -> a) -> Point -> a
+kernel spots p at = built (foldr1 (zipWith (+)) [ map (* w) (parts (p (shift u v at))) | (u, v, w) <- spots ])
+
+soft :: Parts a => Signal -> (Point -> a) -> Point -> a
+soft d = kernel [(d, 0, 0.25), (-d, 0, 0.25), (0, d, 0.25), (0, -d, 0.25)]
+
+-- One number that takes its time: it keeps the share k of what it was, every tick.
+smooth :: Signal -> Signal -> Signal
+smooth k s = remember single (\before () -> before () * k + s * (1 - k)) ()
+
+-- Fewer levels of brightness, right on average: each light carries its own remainder to the next tick.
+dither :: Signal -> Layer -> Layer
+dither n p at = Light (level r r') (level g g') (level b b') c
+  where
+    Light r g b c = p at
+    Light r' g' b' _ = remember everyLight (\before here -> next (before here) (p here)) at
+    next (Light a b'' c' d) (Light x y z _) = Light (step a x) (step b'' y) (step c' z) d
+    step a x = part (a + part (x * n))
+    level x carried = (whole (x * n) + above (part (x * n)) carried) / n

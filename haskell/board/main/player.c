@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool checked(const uint8_t *c, int len, int from, int scalars, int vectors, int phases, int tables, int canvases, bool perLight) {
+static bool checked(const uint8_t *c, int len, int from, int scalars, int vectors, int phases, int tables, const show_t *s, bool canvas, bool perLight) {
     bool ready[256] = {0};
     for (int i = 0; i < from; i++) ready[i] = true;
     if (perLight) ready[224] = ready[225] = ready[226] = true;
@@ -16,7 +16,7 @@ static bool checked(const uint8_t *c, int len, int from, int scalars, int vector
         if (op == 0 && (perLight || b >= phases)) return false;
         if (op >= 1 && op <= 7 && !ready[b]) return false;
         if ((op == 13 || op == 14) && !ready[b]) return false;
-        if (op == 13 && (!perLight || c[i + 4] >= canvases || c[i + 5] > 3)) return false;
+        if (op == 13 && (!perLight || c[i + 4] >= s->passes - 1 || (canvas && s->pass[c[i + 4]].lights) || c[i + 5] > 3)) return false;
         if (op == 12) {
             if (b >= tables) return false;
             for (int k = 4; k < 8; k++) if (c[i + k] >= 224 || !ready[c[i + k]]) return false;
@@ -27,7 +27,7 @@ static bool checked(const uint8_t *c, int len, int from, int scalars, int vector
     return true;
 }
 
-static bool passLoad(pass_t *p, const uint8_t *b, size_t size, int canvases) {
+static bool passLoad(pass_t *p, const uint8_t *b, size_t size, const show_t *s) {
     if (size < 16 || b[0] != 76 || ((uintptr_t)b & 3)) return false;
     int scalars = b[1], vectors = b[2], knobs = b[3], phases = b[4], tables = b[5], consts = b[6];
     p->frameLen = b[8] | b[9] << 8; p->lightLen = b[10] | b[11] << 8;
@@ -51,31 +51,38 @@ static bool passLoad(pass_t *p, const uint8_t *b, size_t size, int canvases) {
     }
     p->frame = b + at; p->light = p->frame + p->frameLen; p->out = p->light + p->lightLen;
     if (at + p->frameLen + p->lightLen + 4 > size) return false;
-    if (!checked(p->frame, p->frameLen, from, scalars, vectors, phases, tables, canvases, false)) return false;
-    if (!checked(p->light, p->lightLen, scalars, scalars, vectors, phases, tables, canvases, true)) return false;
-    for (int i = 0; i < (p->across ? 4 : 3); i++) if (p->out[i] >= 224 ? p->out[i] >= 224 + vectors : p->out[i] >= scalars) return false;
+    if (!checked(p->frame, p->frameLen, from, scalars, vectors, phases, tables, s, p->across, false)) return false;
+    if (!checked(p->light, p->lightLen, scalars, scalars, vectors, phases, tables, s, p->across, true)) return false;
+    for (int i = 0; i < (p->across || p->lights ? 4 : 3); i++) if (p->out[i] >= 224 ? p->out[i] >= 224 + vectors : p->out[i] >= scalars) return false;
     return true;
 }
 
-bool showLoad(show_t *s, const uint8_t *b, size_t size) {
+bool showLoad(show_t *s, const uint8_t *b, size_t size, int lights) {
     memset(s, 0, sizeof *s);
     if (size < 4 || b[0] != 83 || b[1] < 1 || b[1] > PASSES || ((uintptr_t)b & 3)) return false;
-    const int passes = b[1];
+    const int passes = s->passes = b[1];
+    s->lights = lights;
     size_t at = 4;
-    for (int k = 0; k < passes; k++) {
+    for (int k = 0; k < passes; k++) {                      /* what each one is, as others may look at it */
         if (at + 4 > size) return false;
         pass_t *p = &s->pass[k];
+        p->across = b[at + 2]; p->lights = b[at + 3];
+        if (b[at + 3] > 1 || p->across > ACROSS || (p->lights && p->across)) return false;
+        if ((!p->across && !p->lights) != (k == passes - 1)) return false;
+        at += 4 + (b[at] | b[at + 1] << 8);
+    }
+    at = 4;
+    for (int k = 0; k < passes; k++) {
+        pass_t *p = &s->pass[k];
         const size_t len = b[at] | b[at + 1] << 8;
-        p->across = b[at + 2];
         at += 4;
-        if (at + len > size || (p->across == 0) != (k == passes - 1) || p->across > ACROSS) return false;
-        s->passes = k + 1;                                  /* so showFree finds what this one has */
-        if (!passLoad(p, b + at, len, passes - 1)) return false;
+        if (at + len > size || !passLoad(p, b + at, len, s)) return false;
         if (p->across) {
             const size_t cells = (size_t)p->across * p->across;
             p->front = calloc(cells, sizeof(cell_t)); p->back = calloc(cells, sizeof(cell_t));
             if (!p->front || !p->back) return false;
         }
+        if (p->lights && !(p->front = calloc(lights, sizeof(cell_t)))) return false;
         at += len;
     }
     return true;
@@ -104,7 +111,7 @@ static inline float look(const cell_t *c, int across, int part, float u, float v
     return sum * (1.0f / 65535.0f);
 }
 
-static void run(show_t *s, pass_t *p, const uint8_t *c, int len, const float *const place[3], int n, float dt) {
+static void run(show_t *s, pass_t *p, const uint8_t *c, int len, const float *const place[3], int n, int at, float dt) {
 #define AT(r) ((r) < 224 ? &p->scalar[r] : (r) < 227 ? place[(r) - 224] : s->slot[(r) - 227])
 #define EACH(sum) for (int i = n; i; i--, a += as, b += bs) *d++ = (sum); break
     for (const uint8_t *end = c + len; c < end; c += c[0] == 12 || c[0] == 13 ? 8 : 4) {
@@ -128,6 +135,7 @@ static void run(show_t *s, pass_t *p, const uint8_t *c, int len, const float *co
         case 13: {
             const pass_t *from = &s->pass[c[4]];
             const cell_t *cells = from->front;
+            if (from->lights) { for (int i = 0; i < n; i++) d[i] = cells[at + i][c[5]] * (1.0f / 65535.0f); break; }
             for (int i = n; i; i--, a += as, b += bs) *d++ = look(cells, from->across, c[5], *a, *b);
             break;
         }
@@ -143,14 +151,17 @@ static void run(show_t *s, pass_t *p, const uint8_t *c, int len, const float *co
 static inline float unit(float v) { return higher(lower(v, 1.0f), 0.0f); }
 
 void showTick(show_t *s, float now, float dt, const float *x, const float *y, const float *height, int n, uint8_t *rgb) {
+    if (n > s->lights) n = s->lights;
     for (int k = 0; k < s->passes; k++) {
         pass_t *p = &s->pass[k];
         const int across = p->across, total = across ? across * across : n;
+        const bool keeps = across || p->lights;
+        cell_t *to = p->lights ? p->front : p->back;        /* a light only looks at its own */
         const float *place[3] = {x, y, height};
         float u[BATCH], v[BATCH];
         static const float zero[BATCH];
         p->scalar[p->now] = now;
-        run(s, p, p->frame, p->frameLen, place, 1, dt);
+        run(s, p, p->frame, p->frameLen, place, 1, 0, dt);
         for (int at = 0, m; at < total; at += m) {
             m = total - at < BATCH ? total - at : BATCH;
             if (across) {
@@ -160,11 +171,11 @@ void showTick(show_t *s, float now, float dt, const float *x, const float *y, co
                 }
                 place[0] = u; place[1] = v; place[2] = zero;
             }
-            run(s, p, p->light, p->lightLen, place, m, dt);
-            for (int part = 0; part < (across ? 4 : 3); part++) {
+            run(s, p, p->light, p->lightLen, place, m, at, dt);
+            for (int part = 0; part < (keeps ? 4 : 3); part++) {
                 const int r = p->out[part], step = r >= 224;
                 const float *f = AT(r);
-                if (across) for (int i = 0; i < m; i++, f += step) p->back[at + i][part] = (uint16_t)(unit(*f) * 65535.0f + 0.5f);
+                if (keeps) for (int i = 0; i < m; i++, f += step) to[at + i][part] = (uint16_t)(unit(*f) * 65535.0f + 0.5f);
                 else for (int i = 0; i < m; i++, f += step) rgb[3 * (at + i) + part] = (uint8_t)(unit(*f) * 255.0f + 0.5f);
             }
             if (!across) for (int i = 0; i < 3; i++) place[i] += m;

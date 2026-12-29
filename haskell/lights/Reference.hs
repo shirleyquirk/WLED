@@ -16,8 +16,8 @@ frames layer dt times places = go [ (called p, empty) | p <- ps ] (map (const em
   where
     ps = passes layer
     go _ _ [] = []
-    go canvases phases (t : ts) = concat [ map (get tab) (outputs final) | p <- places
-                                       , let tab = values final (last phases') canvases' t p ] : go canvases' phases' ts
+    go canvases phases (t : ts) = concat [ map (get tab) (outputs final) | (nth, p) <- zip [0 ..] places
+                                       , let tab = values final (last phases') canvases' t nth p ] : go canvases' phases' ts
       where
         final = last ps
         phases' = [ foldl (step' p t) empty' (reach (outputs p)) | (p, old) <- zip ps phases, let empty' = old ]
@@ -26,18 +26,23 @@ frames layer dt times places = go [ (called p, empty) | p <- ps ] (map (const em
           _     -> tab
         canvases' = foldl fill canvases (zip (init ps) phases')
         fill cs (p, ph) = [ if n == called p then (n, new) else (n, c) | (n, c) <- cs ]
-          where new = foldl (\rows j -> put j (foldl (\row i -> put i (cellAt i j) row) empty [0 .. size p - 1]) rows) empty [0 .. size p - 1]
-                cellAt i j = let tab = values p ph cs t (centre i, centre j, 0) in map (get tab) (outputs p)
-                centre i = (2 * fromIntegral i + 1) / fromIntegral (size p) - 1
-    still t s = get (foldl (\tab n -> put (ident n) (value empty [] t (0, 0, 0) (map (get tab) (args n)) n) tab) empty (reach [s])) s
+          where new = case size p of
+                  Just (Cells n) -> rowsOf n n (\i j -> cellAt (-1) (centre n i, centre n j, 0))
+                  _              -> rowsOf (length places) 1 (\i _ -> cellAt i (places !! i))
+                rowsOf w h f = foldl (\rows j -> put j (foldl (\row i -> put i (f i j) row) empty [0 .. w - 1]) rows) empty [0 .. h - 1 :: Int]
+                cellAt nth at = let tab = values p ph cs t nth at in map (get tab) (outputs p)
+                centre n i = (2 * fromIntegral i + 1) / fromIntegral n - 1
+    still t s = get (foldl (\tab n -> put (ident n) (value empty [] t 0 (0, 0, 0) (map (get tab) (args n)) n) tab) empty (reach [s])) s
     get t s = maybe (error "lost a signal") id (find (ident s) t)
-    values p ph cs t place = foldl (\tab s -> put (ident s) (value ph cs t place (map (get tab) (args s)) s) tab) empty (reach (outputs p))
-    value ph cs t (px, py, pz) as s = case op s of
+    values p ph cs t nth place = foldl (\tab s -> put (ident s) (value ph cs t nth place (map (get tab) (args s)) s) tab) empty (reach (outputs p))
+    value ph cs t nth (px, py, pz) as s = case op s of
       Const v -> v; Now -> t; Here i -> [px, py, pz] !! i; Knob _ v _ _ -> v
       Phase -> maybe 0 id (find (ident s) ph); Named _ -> head as
       Play _ p -> played p as
       Noise -> noisy (head as) (last as)
-      Look i m -> blend i (across m) (maybe empty id (lookup (name m) cs)) as
+      Look i m -> let kept = maybe empty id (lookup (name m) cs) in case grid m of
+        Cells n -> blend i n kept as
+        Lights  -> maybe 0 (!! i) (find 0 kept >>= find nth)
       o -> maybe (error "not a sum") id (arith o as)
 
 -- Between four cells, a mix of them. Off the edge, nothing.

@@ -16,11 +16,12 @@ data Op
   | Add | Sub | Mul | Div | Min | Max | Above | Sine | Root | Abs | Floor
   | Noise                                     -- smooth and random, 0 to 1, over a plane
   | Play Int (Pattern Double)                 -- time, attack, decay, sustain, release
-  | Look Int Memory                           -- a part (red, green, blue, cover) of a canvas, at two places
+  | Look Int Memory                           -- one of up to four values in a memory; on a canvas, at two places
 
--- A canvas that is kept from one tick to the next: how many cells across, and how to work out
--- each cell. That may look at any canvas, including its own last tick.
-data Memory = Memory { name :: [Int], across :: Int, cell :: [Signal] }
+-- Values kept from one tick to the next: where they are, and how to work out each one. That may
+-- look at any memory, including its own last tick.
+data Memory = Memory { name :: [Int], grid :: Grid, cell :: [Signal] }
+data Grid = Cells Int | Lights deriving Eq    -- a square canvas this many across, or one for every light
 
 data Signal = Signal { ident :: Int, op :: Op, args :: [Signal] }
 
@@ -48,18 +49,39 @@ node o xs = unsafePerformIO $ do
   let ids = map ident xs
       k@(tag, _, _) = key o
       slot = foldl (\h i -> (h * 31 + i) `mod` 65521) tag ids
-  (n, table) <- ids `seqAll` readIORef known
+      -- Worked out before the table is read, as working it out may add to the table.
+      ready = case o of { Look _ m -> sum (name m) + sum ids; _ -> sum ids }
+  (n, table) <- ready `seq` readIORef known
   let bucket = maybe [] id (find slot table)
   case [ s | (k', ids', s) <- bucket, ids' == ids, k' == k ] of
     s : _ -> return s
     []    -> do let s = Signal n o xs
                 writeIORef known (n + 1, put slot ((k, ids, s) : bucket) table)
                 return s
-  where seqAll is x = foldr seq x is
 
 {-# NOINLINE fresh #-}
 fresh :: IORef Int
 fresh = unsafePerformIO (newIORef 0)
+
+-- Two memories worked out the same way always hold the same values, so they are one memory. Without
+-- this, asking a picture for its colour twice could make two, depending on the Haskell compiler.
+{-# NOINLINE memories #-}
+memories :: IORef [((Int, [Int]), Memory)]
+memories = unsafePerformIO (newIORef [])
+
+{-# NOINLINE same #-}
+same :: Memory -> Memory
+same m = unsafePerformIO $ do
+  let itself s new = case op s of
+        Look i k | name k == name m -> node (Look i k { name = [-1] }) new
+        _ -> rebuild s new
+      ids = map ident (rewrite itself (cell m))
+      key' = (case grid m of { Cells n -> n; Lights -> 0 }, ids)
+  known' <- sum ids `seq` readIORef memories
+  case lookup key' known' of
+    Just m' -> return m'
+    Nothing -> do writeIORef memories ((key', m) : known')
+                  return m
 
 -- Working out what is already known -----------------------------------------
 
@@ -177,7 +199,7 @@ retime at speedup = rewrite $ \s new -> case op s of
   Now   -> at time
   -- Exact for a steady speed; the board does not remember old speeds.
   Phase -> let v = head new in node Phase [v * speedup] + v * (at time - time * speedup)
-  Look _ _ -> error "a canvas remembers only its last tick, so it can't be moved in time: move what goes into it"
+  Look _ _ -> error "a memory holds only its last tick, so it can't be moved in time: move what goes into it"
   _     -> rebuild s new
 
 rebuild :: Signal -> [Signal] -> Signal

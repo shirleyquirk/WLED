@@ -15,11 +15,11 @@ data Step = Step Int Where [Where] | PlayStep Where Where Int [Where] | LookStep
 
 -- A show is a list of passes, each its own program. All but the last fill a canvas, in an order
 -- where a canvas is ready before anything else looks at it. The last colours the real lights.
-data Pass = Pass { size :: Int, outputs :: [Signal], called :: [Int] }
-newtype Show' = Show' [(Int, Program)]
+data Pass = Pass { size :: Maybe Grid, outputs :: [Signal], called :: [Int] }
+newtype Show' = Show' [(Maybe Grid, Program)]
 
 passes :: Layer -> [Pass]
-passes layer = reverse (Pass 0 top [] : snd (foldl visit ([], []) (memories top)))
+passes layer = reverse (Pass Nothing top [] : snd (foldl visit ([], []) (memories top)))
   where
     Light r g b c = layer (Place (here 0) (here 1) (here 2))
     here i = node (Here i) []
@@ -27,9 +27,14 @@ passes layer = reverse (Pass 0 top [] : snd (foldl visit ([], []) (memories top)
     memories ss = [ m | s <- reach ss, Look _ m <- [op s] ]
     visit (seen, done) m
       | name m `elem` seen = (seen, done)
-      | otherwise = let cells = map (clamp 0 1) (cell m)
+      | otherwise = let cells = map (clamp 0 1) (checked m)
                         (seen', done') = foldl visit (name m : seen, done) (memories cells)
-                    in (seen', Pass (across m) cells (name m) : done')
+                    in (seen', Pass (Just (grid m)) cells (name m) : done')
+    -- A canvas or a single value has no light asking, so nothing in it may depend on one.
+    checked m
+      | grid m == Cells 1, or [ True | s <- reach (cell m), Here _ <- [op s] ] = error "a single value can't depend on the place: use everyLight"
+      | grid m /= Lights, or [ True | s <- reach (cell m), Look _ k <- [op s], grid k == Lights ] = error "a canvas can't look at what the lights remember"
+      | otherwise = take 4 (cell m ++ repeat 0)
 
 compile :: Layer -> Show'
 compile layer = Show' [ (size p, program names (outputs p)) | p <- ps ]
@@ -38,9 +43,10 @@ compile layer = Show' [ (size p, program names (outputs p)) | p <- ps ]
 
 showBytes :: Show' -> [Int]
 showBytes (Show' ps) = [83, length ps, 0, 0] ++ concat
-  [ [length b `mod` 256, length b `div` 256, n, 0] ++ b
+  [ [length b `mod` 256, length b `div` 256] ++ kind n ++ b
   | (n, p) <- ps, let b = pad (bytes p) ]
-  where pad b = b ++ replicate ((-length b) `mod` 4) 0
+  where kind g = case g of { Nothing -> [0, 0]; Just (Cells n) -> [n, 0]; Just Lights -> [0, 1] }
+        pad b = b ++ replicate ((-length b) `mod` 4) 0
 
 data Program = Program
   { consts :: [Double], knobs :: [(String, Double, Double, Double)]
@@ -156,6 +162,7 @@ bytes p
         place (V i) = 224 + i
         enc (Step o d as) = take 4 (o : place d : map place as ++ [0])
         enc (LookStep d [u, v] i n) = [13, place d, place u, place v, n, i, 0, 0]
+        enc (LookStep d [] i n) = [13, place d, 224, 224, n, i, 0, 0]
         enc (LookStep _ _ _ _) = error "a canvas is flat"
         enc (PlayStep d t n es) = [12, place d, place t, n] ++ map place es
 

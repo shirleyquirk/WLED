@@ -42,7 +42,7 @@ comets = trail 0.9 $ dot . shift 0.6 0 . spin (time / 2) . mirror
 fire :: Picture
 fire = palette flame . red . burn
   where
-    burn = remember 24 $ \before -> sparks `lighten` dim 0.93 . soft 0.06 before . shift 0 0.08
+    burn = remember (canvas 24) $ \before -> sparks `lighten` dim 0.93 . soft 0.06 before . shift 0 0.08
     sparks (Point u v) = grey $ above (-0.85) v * clamp 0 1 (3 * noise (u * 4) (time * 3) - 0.8)
 
 -- Canvases first, then the mapping to real lights, then layers. Hooks reach all of it.
@@ -52,5 +52,16 @@ tree = fromSide fire
        `over` hook speed (const beat) (fromAbove (ripples . spin (time / 20)))
   where beat = range 0.2 1.5 . play ring $ every 4 rev (euclid 3 8)
 
+-- Memory on other nodes: one number, and one for every light.
+swell :: Layer
+swell = dither 12 $ fromAbove (\at -> palette ocean (smooth 0.9 beat * (1 - near at)))
+  where beat = play ring (euclid 3 8)
+        near (Point u v) = 0.5 * root (u * u + v * v)
+
+-- A graph is only a name used twice. The fire is worked out once.
+haze :: Layer
+haze = fromSide $ hot `add` (dim 0.6 . soft 0.25 hot)
+  where hot = drawn 24 fire
+
 effects :: [(String, Layer)]
-effects = [("climb", climb), ("ripples", fromAbove ripples), ("comets", fromAbove comets), ("fire", fromSide fire), ("tree", tree)]
+effects = [("swell", swell), ("haze", haze), ("climb", climb), ("ripples", fromAbove ripples), ("comets", fromAbove comets), ("fire", fromSide fire), ("tree", tree)]
