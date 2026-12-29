@@ -1,6 +1,8 @@
 # Lights in Haskell: an experiment
 
 Effects written in real Haskell. **Nothing here is agreed, and nothing merges.** Asked for by Benjamin, 28 December 2026.
+This branch, `haskell-canvas`, adds canvases. It starts from `haskell-lights` at e41ed23, before the style rules and review
+fixes there, and has not been merged with them. The code here is not in that style yet.
 
 `make check` builds it and compares the board's player with the plain meaning of each effect.
 
