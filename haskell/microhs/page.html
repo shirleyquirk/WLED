@@ -1,0 +1,6 @@
+<!doctype html><script>
+const t0 = performance.now(), q = new URLSearchParams(location.search), dec = new TextDecoder(); let mine = [];
+const put = c => { if (c !== null) { mine.push(c); if (c === 10) { console.log(((performance.now() - t0) / 1000).toFixed(2) + 's ' + dec.decode(new Uint8Array(mine))); mine = []; } } };
+var Module = { arguments: q.get('args').split(' '), onExit: () => 0,
+  preRun: [() => { FS.init(() => null, put, put); FS.mkdirTree('/w'); FS.chdir('/w'); for (const f of q.get('files').split(',')) { const x = new XMLHttpRequest; x.open('GET', f, false); x.send(); FS.writeFile('/w/' + f, x.responseText); } }] };
+</script><script src="mhs-embed.js"></script>
