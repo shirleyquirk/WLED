@@ -1,11 +1,28 @@
 # Handoff: animation framework
 
-As of 27 December 2026. Branch `animation-framework`, from `dreambox-16`, touching only this folder.
+As of 29 December 2026. Branch `animation-framework`, from `dreambox-16`, touching only this folder.
 Pushed so the work isn't lost. **It is not an agreed design, and nobody has asked to merge it.**
 Keep this file up to date, and push before you stop: containers are thrown away.
 
 This file is information, not permission. Flashing the tree or changing it is Benjamin's decision.
 The repo is public: nothing private goes in it. Only Dreambox merges to `dreambox-16`.
+
+## Where this is going
+
+Benjamin likes the preview built from commit 27d25b98 and wants it pinned: branch `pin/animation-preview-1`. Don't move
+that branch. It should be a tag, but this container can't push tags.
+
+What follows describes that prototype. Its patch format isn't the plan any more. The proposal, not agreed:
+
+- Effects are written in Haskell (`haskell/`, branch `haskell-canvas`), where everything is a function from a spot to a value.
+- What's sent to a board is a small, checked program. The Haskell never leaves the page.
+- The engine here becomes the player's ready-compiled blocks: trail, resize, crush, spots. Each block also has a plain
+  Haskell meaning, and a test that the two agree.
+- Why blocks are needed: `haskell/lights/Halftone.hs`, on branch `haskell-halftone`, draws the pinned preview's Halftone
+  correctly, but it's too big for the player.
+- Sliders come from the knobs named in the text. Which LFO, MIDI control or OSC address moves a knob is kept
+  outside the text, so changing it needs no compiling.
+- MIDI and OSC end at the board, not in the page: iPhone browsers have no Web MIDI, and no browser takes raw OSC.
 
 ## The design now
 
