@@ -1,0 +1,33 @@
+-- | Two patches to test the graph on.
+module Patches where
+
+import Graph
+
+-- | A circle for every cell of a small dithered picture. Where it is comes from the cell, how wide from how
+-- bright the cell is, and its colour from a palette.
+spots :: Patch Lights
+spots = do
+  canvas  <- cells 12 12
+  picture <- fill canvas (grey (clouds (position canvas)))
+  coarse  <- diffuse 4 picture
+  dots    <- circle (position coarse) (size * (0.3 + bright coarse)) (palette sunset (bright coarse))
+  lights  <- place
+  look (turned (time / 20) lights) dots
+  where
+    size = knob "size" 0.1 (0.02, 0.3)
+    grey v = Colour v v v 1
+    clouds (Point x y) = 0.5 + 0.25 * wave (0.6 * x + time / 7) + 0.25 * wave (0.5 * y - 0.4 * x - time / 9)
+
+-- | One circle on a Lissajous path. It goes two ways: straight to the lights, and through a trail, like reverb.
+ball :: Patch Lights
+ball = do
+  dot    <- circle (Point (0.7 * wave (time * 3 / 8)) (0.7 * wave (time * 2 / 8 + 0.25))) 0.2 (palette sunset 0.9)
+  echo   <- trail fade 24 24 dot
+  lights <- place
+  dry    <- look lights dot
+  wet    <- look lights echo
+  dry `over` wet
+  where fade = knob "fade" 0.93 (0, 0.99)
+
+sunset :: [(Double, Double, Double)]
+sunset = [(0.1, 0, 0.3), (0.7, 0, 0.3), (1, 0.35, 0), (1, 0.8, 0.3)]
