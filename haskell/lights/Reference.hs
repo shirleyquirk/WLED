@@ -1,7 +1,7 @@
 -- | The plain meaning of a light, worked out the slow way, to check the board against.
 module Reference (Position (..), frames) where
 
-import Data.List (foldl')
+import qualified Data.List as List
 import Data.Maybe (fromMaybe)
 import Light (Light (..))
 import Pattern (Event (..), Pattern (..), Span (..))
@@ -27,7 +27,7 @@ frames light frameTime times positions = zipWith frame times phasesByFrame
 
 -- | Each phase grows by its speed. A speed is the same for every light, so any position will do.
 advancePhases :: [Signal] -> Double -> Table Double -> Double -> Table Double
-advancePhases signals frameTime before now = foldl' advance Table.empty signals
+advancePhases signals frameTime before now = List.foldl' advance Table.empty signals
   where
     advance after signal = case node signal of
       Phase speed -> Table.put (ident signal) (phaseSoFar before signal + frameTime * speedOf after speed) after
@@ -39,7 +39,7 @@ phaseSoFar phases signal = fromMaybe 0 (Table.find (ident signal) phases)
 
 -- | What every signal is worth at one moment, for one light.
 evaluate :: [Signal] -> Double -> Table Double -> Position -> Table Double
-evaluate signals now phases position = foldl' addValue Table.empty signals
+evaluate signals now phases position = List.foldl' addValue Table.empty signals
   where
     addValue values signal = Table.put (ident signal) (valueOf values signal) values
     valueOf values signal = case node signal of

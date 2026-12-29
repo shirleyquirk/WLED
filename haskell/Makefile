@@ -3,7 +3,9 @@
 # MicroHs is optional: make mhs MHSDIR=<its source, built>
 # So is Copilot: make copilot, with libghc-copilot-dev and libghc-copilot-c99-dev
 WARN = -Wall -Wincomplete-record-updates -Wincomplete-uni-patterns -Wmissing-export-lists -Werror
-GHC = ghc -O $(WARN)
+# Which compiler. QuickCheck from Ubuntu needs Ubuntu's own: make check HC=/usr/bin/ghc
+HC = ghc
+GHC = $(HC) -O $(WARN)
 SOURCES = $(wildcard lights/*.hs test/*.hs copilot/*.hs microhs/*.hs) Sketch.hs
 
 check: build/programs.h laws sketch

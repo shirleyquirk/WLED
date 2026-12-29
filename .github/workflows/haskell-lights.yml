@@ -16,7 +16,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: sudo apt-get update && sudo apt-get install -y ghc hlint ormolu libghc-quickcheck2-dev
       - run: make -C haskell style
-      - run: make -C haskell check
+      # The runner's own GHC is newer than Ubuntu's, and people's are too, so build with both.
+      - run: make -C haskell build/programs.h && make -C haskell clean
+      - run: make -C haskell check HC=/usr/bin/ghc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: programs

@@ -17,7 +17,8 @@ module Program
   )
 where
 
-import Data.List (foldl', nub, partition, sortOn)
+import Data.List (nub, partition, sortOn)
+import qualified Data.List as List
 import Light (Light (..))
 import Pattern (Event (..), Pattern (..), Span (..))
 import Signal
@@ -120,7 +121,7 @@ program light = do
     -- Give each one a place to keep its answer.
     sharedSlots = Table.fromPairs (zip (map ident sharedSignals) (map Shared [0 ..]))
     placeSlots = [(ident signal, PerLight (fromEnum axis)) | signal <- varying, Place axis <- [node signal]]
-    knownSlots = foldl' (\table (key, slot) -> Table.put key slot table) sharedSlots placeSlots
+    knownSlots = List.foldl' (\table (key, slot) -> Table.put key slot table) sharedSlots placeSlots
     (slots, slotCount) = shareSlots knownSlots outputs lightSignals
 
     stepFor = stepWith varies (numbered phaseSignals) (numbered rhythmSignals)
@@ -140,7 +141,7 @@ isPlace signal = case node signal of Place _ -> True; _ -> False
 
 -- | Whether each signal differs from one light to the next: it does if anything it uses does.
 variesByLight :: [Signal] -> Table Bool
-variesByLight = foldl' addSignal Table.empty
+variesByLight = List.foldl' addSignal Table.empty
   where
     addSignal table signal =
       Table.put (ident signal) (isPlace signal || any (\input -> Table.require (ident input) table) (inputs signal)) table
@@ -177,7 +178,7 @@ stepWith varies phaseNumbers rhythmNumbers slots signal = case node signal of
 shareSlots :: Table Slot -> [Signal] -> [Signal] -> (Table Slot, Int)
 shareSlots knownSlots outputs signals = (finalSlots, finalCount)
   where
-    (finalSlots, _, finalCount) = foldl' assign (knownSlots, [], firstFreeSlot) (zip [0 ..] signals)
+    (finalSlots, _, finalCount) = List.foldl' assign (knownSlots, [], firstFreeSlot) (zip [0 ..] signals)
 
     assign (slots, free, count) (position, signal) = case finished ++ free of
       reused : stillFree -> (keepIn reused, stillFree, count)

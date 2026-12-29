@@ -1,7 +1,7 @@
 -- | A map from whole numbers (0 and up), small enough to need no package.
 module Table (Table, empty, find, require, put, fromPairs) where
 
-import Data.List (foldl')
+import qualified Data.List as List
 import Data.Maybe (fromMaybe)
 
 -- | The key's binary digits, lowest first, choose the way down.
@@ -29,4 +29,4 @@ put key new (Fork here evens odds)
 
 -- | If a key comes twice, the later one stays.
 fromPairs :: [(Int, a)] -> Table a
-fromPairs = foldl' (\table (key, new) -> put key new table) empty
+fromPairs = List.foldl' (\table (key, new) -> put key new table) empty

@@ -56,7 +56,7 @@ where
 
 import Data.Foldable (toList)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (foldl')
+import qualified Data.List as List
 import Data.Maybe (fromMaybe)
 import Pattern (InTime (..), Pattern, Time)
 import System.IO.Unsafe (unsafePerformIO)
@@ -129,7 +129,7 @@ known = unsafePerformIO (newIORef (0, Table.empty))
 intern :: Node Signal -> Signal
 intern new = unsafePerformIO $ do
   let shape = fmap ident new
-      bucketNo = foldl' (\hash i -> (hash * 31 + i) `mod` 65521) 0 shape
+      bucketNo = List.foldl' (\hash i -> (hash * 31 + i) `mod` 65521) 0 shape
   -- Working out bucketNo makes all the inputs, which can add to `known`. So it has to come
   -- before we read it, or we'd write back an old copy.
   (nextIdent, table) <- bucketNo `seq` readIORef known
@@ -270,13 +270,13 @@ play envelope rhythm = unsafePerformIO $ do
 
 -- | Everything the outputs need, each after the ones it uses.
 reach :: [Signal] -> [Signal]
-reach outputs = reverse (snd (foldl' visit (Table.empty, []) outputs))
+reach outputs = reverse (snd (List.foldl' visit (Table.empty, []) outputs))
   where
     visit (seen, done) signal = case Table.find (ident signal) seen of
       Just () -> (seen, done)
       Nothing ->
         let marked = Table.put (ident signal) () seen
-            (seenAfter, doneAfter) = foldl' visit (marked, done) (inputs signal)
+            (seenAfter, doneAfter) = List.foldl' visit (marked, done) (inputs signal)
          in (seenAfter, signal : doneAfter)
 
 -- | Build a signal again from the bottom up. The function gets each sum with its new inputs.
@@ -284,7 +284,7 @@ rewrite :: (Node Signal -> Signal) -> Signal -> Signal
 rewrite remake output = replacement output
   where
     replacement signal = Table.require (ident signal) replacements
-    replacements = foldl' addReplacement Table.empty (reach [output])
+    replacements = List.foldl' addReplacement Table.empty (reach [output])
     addReplacement table signal =
       Table.put (ident signal) (remake (fmap (\input -> Table.require (ident input) table) (node signal))) table
 

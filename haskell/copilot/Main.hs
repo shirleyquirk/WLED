@@ -6,7 +6,7 @@ import qualified Copilot.Compile.C99 as C99
 import Copilot.Language (Stream, arg, constF, extern, local, mux, trigger)
 import qualified Copilot.Language as Cop
 import Copilot.Language.Reify (reify)
-import Data.List (foldl')
+import qualified Data.List as List
 import Effects (ripples)
 import Light (Light (..))
 import Signal (Axis (..), BinaryOp (..), Knob (..), Node (..), Signal, UnaryOp (..))
@@ -28,7 +28,7 @@ data Sharing = Local | Plain
 -- | Nothing if a signal needs something this experiment doesn't cover.
 toStreams :: Sharing -> [Signal] -> Maybe [Stream Float]
 toStreams sharing outputs = do
-  streams <- foldl' addStream (Just Table.empty) (S.reach outputs)
+  streams <- List.foldl' addStream (Just Table.empty) (S.reach outputs)
   Just [Table.require (S.ident output) streams | output <- outputs]
   where
     addStream soFar signal = do
