@@ -1,197 +1,336 @@
--- Things that flow: a number that may depend on the time and on which light asks.
--- Haskell builds a Signal; it never runs on the board. What reaches the board is
--- the finished list of sums (see Program.hs).
-module Signal where
+-- | Things that flow: a number that may depend on the time and on which light asks.
+--
+-- Haskell builds a Signal; it never runs on the board. What reaches the board is the finished
+-- list of sums (see Program.hs).
+module Signal
+  ( -- * Writing effects
+    Signal,
+    time,
+    x,
+    y,
+    height,
+    radius,
+    knob,
+    named,
+    phase,
+    wave,
+    sine,
+    root,
+    whole,
+    part,
+    lower,
+    higher,
+    above,
+    choose,
+    clamp,
+    range,
+    brightest,
+    Env,
+    Envelope (..),
+    play,
 
-import Data.IORef
+    -- * Changing a finished effect from outside
+    Changes (..),
+    delay,
+    hook,
+    lateBy,
+    slowBy,
+
+    -- * Looking inside, for what turns signals into programs
+    ident,
+    node,
+    Node (..),
+    Axis (..),
+    UnaryOp (..),
+    BinaryOp (..),
+    Knob (..),
+    Rhythm (..),
+    evalUnary,
+    evalBinary,
+    inputs,
+    reach,
+    rewrite,
+    rebuild,
+  )
+where
+
+import Data.Foldable (toList)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.List (foldl')
+import Data.Maybe (fromMaybe)
+import Pattern (InTime (..), Pattern, Time)
 import System.IO.Unsafe (unsafePerformIO)
-import Pattern
-import Table
+import Table (Table)
+import qualified Table
 
-data Op
-  = Const Double | Now | Place Int            -- Place: 0 x, 1 y, 2 height
-  | Knob String Double Double Double          -- name, start value, lowest, highest
-  | Phase                                     -- grows at the given speed, never jumps
-  | Named String
-  | Add | Sub | Mul | Div | Min | Max | Above | Sine | Root | Abs | Floor
-  | Play Int (Pattern Double)                 -- time, attack, decay, sustain, release
+-- What a signal is made of -------------------------------------------------
 
-data Signal = Signal { ident :: Int, op :: Op, args :: [Signal] }
+-- | One sum, and the signals it uses. Two signals with the same 'ident' are the same signal.
+data Signal = Signal {ident :: Int, node :: Node Signal}
 
--- Equal sums become one node, so shared work is done once. ------------------
+-- | `input` is what the sum works on: signals here, but their idents while looking for a sum
+-- we already have.
+data Node input
+  = Const Double
+  | Now
+  | Place Axis
+  | KnobNode Knob
+  | -- | Grows at the given speed, and never jumps when the speed changes.
+    Phase input
+  | -- | A handle to hook later. It does nothing by itself.
+    Named String input
+  | Unary UnaryOp input
+  | Binary BinaryOp input input
+  | -- | A rhythm, the time to play it at, and its envelope.
+    Play Rhythm input (Envelope input)
+  deriving (Eq, Functor, Foldable)
 
-key :: Op -> (Int, [Double], String)
-key o = case o of
-  Const x -> (0, [x], ""); Now -> (1, [], ""); Place i -> (2, [fromIntegral i], "")
-  Knob n a b c -> (3, [a, b, c], n); Phase -> (4, [], ""); Named n -> (5, [], n)
-  Add -> (6, [], ""); Sub -> (7, [], ""); Mul -> (8, [], ""); Div -> (9, [], "")
-  Min -> (10, [], ""); Max -> (11, [], ""); Above -> (12, [], ""); Sine -> (13, [], "")
-  Root -> (14, [], ""); Abs -> (15, [], ""); Floor -> (16, [], "")
-  Play n _ -> (17, [fromIntegral n], "")
+data Axis = AxisX | AxisY | AxisHeight
+  deriving (Eq, Enum)
 
-type Known = Table [((Int, [Double], String), [Int], Signal)]
+data UnaryOp = Sine | Root | Abs | Floor
+  deriving (Eq, Show)
+
+data BinaryOp = Add | Sub | Mul | Div | Min | Max | Above
+  deriving (Eq, Show)
+
+data Knob = Knob {knobName :: String, knobStart, knobLowest, knobHighest :: Double}
+  deriving (Eq)
+
+-- | How a note swells and fades. `sustain` is a brightness; the others are times.
+data Envelope input = Env {attack, decay, sustain, release :: input}
+  deriving (Eq, Functor, Foldable)
+
+type Env = Envelope Signal
+
+-- | Patterns are functions, which can't be compared, so each use of 'play' gets a number.
+data Rhythm = Rhythm {rhythmId :: Int, rhythmPattern :: Pattern Double}
+
+instance Eq Rhythm where
+  a == b = rhythmId a == rhythmId b
+
+inputs :: Signal -> [Signal]
+inputs = toList . node
+
+-- Equal sums become one signal, so shared work is done once ----------------
+
+-- | Every signal made so far, sorted into buckets by the idents of their inputs.
+type Known = Table [(Node Int, Signal)]
 
 {-# NOINLINE known #-}
 known :: IORef (Int, Known)
-known = unsafePerformIO (newIORef (0, empty))
+known = unsafePerformIO (newIORef (0, Table.empty))
 
-{-# NOINLINE node #-}
-node :: Op -> [Signal] -> Signal
-node o xs = unsafePerformIO $ do
-  let ids = map ident xs
-      k@(tag, _, _) = key o
-      slot = foldl (\h i -> (h * 31 + i) `mod` 65521) tag ids
-  (n, table) <- ids `seqAll` readIORef known
-  let bucket = maybe [] id (find slot table)
-  case [ s | (k', ids', s) <- bucket, ids' == ids, k' == k ] of
-    s : _ -> return s
-    []    -> do let s = Signal n o xs
-                writeIORef known (n + 1, put slot ((k, ids, s) : bucket) table)
-                return s
-  where seqAll is x = foldr seq x is
+-- | The signal for this sum: the one we already have, or a new one.
+--
+-- It keeps a hidden list, but the only thing that can be seen from outside is which ident a
+-- signal gets, and nothing may depend on that except whether two are equal.
+{-# NOINLINE intern #-}
+intern :: Node Signal -> Signal
+intern new = unsafePerformIO $ do
+  let shape = fmap ident new
+      bucketNo = foldl' (\hash i -> (hash * 31 + i) `mod` 65521) 0 shape
+  -- Working out bucketNo makes all the inputs, which can add to `known`. So it has to come
+  -- before we read it, or we'd write back an old copy.
+  (nextIdent, table) <- bucketNo `seq` readIORef known
+  let bucket = fromMaybe [] (Table.find bucketNo table)
+  case lookup shape bucket of
+    Just existing -> return existing
+    Nothing -> do
+      let signal = Signal nextIdent new
+      writeIORef known (nextIdent + 1, Table.put bucketNo ((shape, signal) : bucket) table)
+      return signal
 
-{-# NOINLINE fresh #-}
-fresh :: IORef Int
-fresh = unsafePerformIO (newIORef 0)
+-- Sums, worked out now if everything is already known ----------------------
 
--- Working out what is already known -----------------------------------------
+evalUnary :: UnaryOp -> Double -> Double
+evalUnary op a = case op of
+  Sine -> sin (2 * pi * a)
+  Root -> sqrt (max 0 a)
+  Abs -> abs a
+  Floor -> fromIntegral (floor a :: Integer)
 
-arith :: Op -> [Double] -> Maybe Double
-arith o xs = case (o, xs) of
-  (Add, [a, b]) -> Just (a + b); (Sub, [a, b]) -> Just (a - b)
-  (Mul, [a, b]) -> Just (a * b); (Div, [a, b]) -> Just (if b == 0 then 0 else a / b)
-  (Min, [a, b]) -> Just (min a b); (Max, [a, b]) -> Just (max a b)
-  (Above, [a, b]) -> Just (if a > b then 1 else 0)
-  (Sine, [a]) -> Just (sin (2 * pi * a)); (Root, [a]) -> Just (sqrt (max 0 a))
-  (Abs, [a]) -> Just (abs a); (Floor, [a]) -> Just (fromIntegral (floor a :: Integer))
-  _ -> Nothing
+evalBinary :: BinaryOp -> Double -> Double -> Double
+evalBinary op a b = case op of
+  Add -> a + b
+  Sub -> a - b
+  Mul -> a * b
+  Div -> if b == 0 then 0 else a / b
+  Min -> min a b
+  Max -> max a b
+  Above -> if a > b then 1 else 0
 
-make :: Op -> [Signal] -> Signal
-make o xs
-  | Just cs <- mapM constant xs, Just y <- arith o cs = lit y
-  | otherwise = case (o, xs, map constant xs) of
-      (Add, [a, _], [_, Just 0]) -> a
-      (Add, [_, b], [Just 0, _]) -> b
-      (Sub, [a, _], [_, Just 0]) -> a
-      (Mul, [a, _], [_, Just 1]) -> a
-      (Mul, [_, b], [Just 1, _]) -> b
-      (Mul, _, [_, Just 0])      -> lit 0
-      (Mul, _, [Just 0, _])      -> lit 0
-      (Div, [a, _], [_, Just c]) | c /= 0 -> make Mul [a, lit (1 / c)]
-      _ -> node o xs
+unary :: UnaryOp -> Signal -> Signal
+unary op a = case constant a of
+  Just known' -> lit (evalUnary op known')
+  Nothing -> intern (Unary op a)
+
+binary :: BinaryOp -> Signal -> Signal -> Signal
+binary op a b = case (op, constant a, constant b) of
+  (_, Just knownA, Just knownB) -> lit (evalBinary op knownA knownB)
+  (Add, _, Just 0) -> a
+  (Add, Just 0, _) -> b
+  (Sub, _, Just 0) -> a
+  (Mul, _, Just 1) -> a
+  (Mul, Just 1, _) -> b
+  (Mul, _, Just 0) -> lit 0
+  (Mul, Just 0, _) -> lit 0
+  (Div, _, Just divisor) | divisor /= 0 -> binary Mul a (lit (1 / divisor))
+  _ -> intern (Binary op a b)
 
 constant :: Signal -> Maybe Double
-constant s = case op s of { Const x -> Just x; _ -> Nothing }
+constant signal = case node signal of
+  Const known' -> Just known'
+  _ -> Nothing
 
 lit :: Double -> Signal
-lit x = node (Const x) []
+lit = intern . Const
 
--- The language ----------------------------------------------------------------
+-- The language -------------------------------------------------------------
 
 instance Num Signal where
-  a + b = make Add [a, b]
-  a - b = make Sub [a, b]
-  a * b = make Mul [a, b]
+  (+) = binary Add
+  (-) = binary Sub
+  (*) = binary Mul
   negate a = 0 - a
-  abs a = make Abs [a]
+  abs = unary Abs
   signum a = above a 0 - above 0 a
   fromInteger = lit . fromInteger
 
+-- | Dividing by nothing gives nothing.
 instance Fractional Signal where
-  a / b = make Div [a, b]                     -- dividing by nothing gives nothing
+  (/) = binary Div
   fromRational = lit . fromRational
 
 time, x, y, height, radius :: Signal
-time   = node Now []
-x      = node (Place 0) []
-y      = node (Place 1) []
-height = node (Place 2) []
+time = intern Now
+x = intern (Place AxisX)
+y = intern (Place AxisY)
+height = intern (Place AxisHeight)
 radius = root (x * x + y * y)
 
+-- | Something to turn while it runs: its name, where it starts, and its lowest and highest.
 knob :: String -> Double -> (Double, Double) -> Signal
-knob name begin (low, high) = node (Knob name begin low high) []
+knob name begin (lowest, highest) = intern (KnobNode (Knob name begin lowest highest))
 
-named :: String -> Signal -> Signal           -- a handle to hook later
-named n a = node (Named n) [a]
+-- | Give a signal a handle, for 'hook'.
+named :: String -> Signal -> Signal
+named name = intern . Named name
 
-phase, wave, root, whole, part, sine :: Signal -> Signal
-phase speed = node Phase [speed]
-wave a  = make Sine [a]                       -- once round for every 1
-root a  = make Root [a]
-whole a = make Floor [a]
-part a  = a - whole a
-sine a  = 0.5 + 0.5 * wave a
+-- | Goes up by `speed` every cycle.
+phase :: Signal -> Signal
+phase speed = intern (Phase speed)
 
-lower, higher, above :: Signal -> Signal -> Signal
-lower a b  = make Min [a, b]
-higher a b = make Max [a, b]
-above a b  = make Above [a, b]                -- 1 or 0
+-- | Once round for every 1. 'wave' goes from -1 to 1, 'sine' from 0 to 1.
+wave, sine :: Signal -> Signal
+wave = unary Sine
+sine a = 0.5 + 0.5 * wave a
 
+root, whole, part :: Signal -> Signal
+root = unary Root
+whole = unary Floor
+part a = a - whole a
+
+lower, higher :: Signal -> Signal -> Signal
+lower = binary Min
+higher = binary Max
+
+-- | 1 where the first is above the second, otherwise 0.
+above :: Signal -> Signal -> Signal
+above = binary Above
+
+-- | `choose test yes no`: yes where the test is 1, no where it's 0, and a mix between.
 choose :: Signal -> Signal -> Signal -> Signal
-choose test a b = b + test * (a - b)
+choose test yes no = no + test * (yes - no)
 
-clamp, range :: Signal -> Signal -> Signal -> Signal
-clamp low high = higher low . lower high
+-- | `clamp lowest highest a`
+clamp :: Signal -> Signal -> Signal -> Signal
+clamp lowest highest = higher lowest . lower highest
+
+-- | `range low high a`: stretch 0 to 1 so that it goes from low to high.
+range :: Signal -> Signal -> Signal -> Signal
 range low high a = low + a * (high - low)
 
 brightest :: [Signal] -> Signal
 brightest = foldr higher 0
 
-data Env = Env { attack, decay, sustain, release :: Signal }
+{-# NOINLINE nextRhythm #-}
+nextRhythm :: IORef Int
+nextRhythm = unsafePerformIO (newIORef 0)
 
+-- | A rhythm as brightness: each note swells and fades as the envelope says.
 {-# NOINLINE play #-}
 play :: Env -> Pattern Double -> Signal
-play (Env a d s r) p = unsafePerformIO $ do
-  n <- readIORef fresh
-  writeIORef fresh (n + 1)
-  return (node (Play n p) [time, a, d, s, r])
+play envelope rhythm = unsafePerformIO $ do
+  number <- readIORef nextRhythm
+  writeIORef nextRhythm (number + 1)
+  return (intern (Play (Rhythm number rhythm) time envelope))
 
--- Changing a finished effect from outside --------------------------------------
+-- Changing a finished effect from outside ----------------------------------
 
--- Every node the outputs need, each after the ones it uses.
+-- | Everything the outputs need, each after the ones it uses.
 reach :: [Signal] -> [Signal]
-reach outs = reverse (snd (foldl visit (empty, []) outs))
-  where visit (seen, done) s = case find (ident s) seen of
-          Just () -> (seen, done)
-          Nothing -> let (seen', done') = foldl visit (put (ident s) () seen, done) (args s)
-                     in (seen', s : done')
+reach outputs = reverse (snd (foldl' visit (Table.empty, []) outputs))
+  where
+    visit (seen, done) signal = case Table.find (ident signal) seen of
+      Just () -> (seen, done)
+      Nothing ->
+        let marked = Table.put (ident signal) () seen
+            (seenAfter, doneAfter) = foldl' visit (marked, done) (inputs signal)
+         in (seenAfter, signal : doneAfter)
 
-rewrite :: (Signal -> [Signal] -> Signal) -> [Signal] -> [Signal]
-rewrite f outs = map (look table) outs
-  where table = foldl (\t s -> put (ident s) (f s (map (look t) (args s))) t) empty (reach outs)
-        look t s = maybe (error "lost a signal") id (find (ident s) t)
+-- | Build a signal again from the bottom up. The function gets each sum with its new inputs.
+rewrite :: (Node Signal -> Signal) -> Signal -> Signal
+rewrite remake output = replacement output
+  where
+    replacement signal = Table.require (ident signal) replacements
+    replacements = foldl' addReplacement Table.empty (reach [output])
+    addReplacement table signal =
+      Table.put (ident signal) (remake (fmap (\input -> Table.require (ident input) table) (node signal))) table
 
-retime :: (Signal -> Signal) -> Signal -> [Signal] -> [Signal]
-retime at speedup = rewrite $ \s new -> case op s of
-  Now   -> at time
+-- | Make a sum from its parts, simplifying again as the new inputs may allow it.
+rebuild :: Node Signal -> Signal
+rebuild sums = case sums of
+  Unary op a -> unary op a
+  Binary op a b -> binary op a b
+  _ -> intern sums
+
+-- | Use another clock. `at` is what the time becomes, and `speedup` is how fast that runs.
+retime :: (Signal -> Signal) -> Signal -> Signal -> Signal
+retime at speedup = rewrite $ \sums -> case sums of
+  Now -> at time
   -- Exact for a steady speed; the board does not remember old speeds.
-  Phase -> let v = head new in node Phase [v * speedup] + v * (at time - time * speedup)
-  _     -> rebuild s new
+  Phase speed -> phase (speed * speedup) + speed * (at time - time * speedup)
+  _ -> rebuild sums
 
-rebuild :: Signal -> [Signal] -> Signal
-rebuild s new = case op s of
-  o | null (args s) -> s
-    | otherwise     -> make o new
+hookAll :: String -> (Signal -> Signal) -> Signal -> Signal
+hookAll name change = rewrite $ \sums -> case sums of
+  KnobNode it | knobName it == name -> clamp (lit (knobLowest it)) (lit (knobHighest it)) (change (intern sums))
+  Named itsName inner | itsName == name -> named itsName (change inner)
+  _ -> rebuild sums
 
-hookAll :: String -> (Signal -> Signal) -> [Signal] -> [Signal]
-hookAll name f = rewrite $ \s new -> case op s of
-  Knob n _ low high | n == name -> clamp (lit low) (lit high) (f s)
-  Named n | n == name -> node (Named n) [f (head new)]
-  _ -> rebuild s new
-
--- One signal, or the three colours of a light: anything made of signals.
+-- | Anything made of signals: one signal, or the colours of a light.
 class Changes a where
-  change :: ([Signal] -> [Signal]) -> a -> a
+  changeEach :: (Signal -> Signal) -> a -> a
 
 instance Changes Signal where
-  change f s = head (f [s])
+  changeEach change = change
 
 instance InTime Signal where
-  late d = change (retime (subtract (fromRational d)) 1)
-  slow k = change (retime (* fromRational (1 / k)) (fromRational (1 / k)))
+  late = lateBy
+  slow = slowBy
 
-delay :: Changes a => Signal -> a -> a        -- each light a different amount late
-delay d = change (retime (subtract d) 1)
+-- | What 'late' and 'slow' do for anything made of signals.
+lateBy, slowBy :: (Changes a) => Time -> a -> a
+lateBy wait = delay (fromRational wait)
+slowBy factor = changeEach (retime (* speedup) speedup)
+  where
+    speedup = fromRational (1 / factor)
 
-hook :: Changes a => String -> (Signal -> Signal) -> a -> a
-hook name f = change (hookAll name f)
+-- | Like 'late', but each light can be a different amount late.
+delay :: (Changes a) => Signal -> a -> a
+delay wait = changeEach (retime (subtract wait) 1)
+
+-- | Take over a knob, or change a named signal, in an effect that's already written.
+hook :: (Changes a) => String -> (Signal -> Signal) -> a -> a
+hook name change = changeEach (hookAll name change)

@@ -1,59 +1,123 @@
--- Things that happen. Tidal's idea, written from scratch: a pattern answers
+-- | Things that happen. Tidal's idea, written from scratch: a pattern answers
 -- "which events touch this span?". Each one also knows how many cycles it takes
 -- to come round again, which is what lets the board hold it as a short list.
-module Pattern where
+module Pattern
+  ( Time,
+    Span (..),
+    Event (..),
+    Pattern (..),
+    InTime (..),
+    fast,
+    steps,
+    euclid,
+    stack,
+    rev,
+    every,
+  )
+where
 
-type Time    = Rational                       -- 1 = one cycle
-data Span    = Span Time Time
-data Event a = Event { start, stop :: Time, value :: a }
+import Data.Ratio (numerator)
 
-data Pattern a = Pattern { cycles :: Integer, query :: Span -> [Event a] }
+-- | 1 is one cycle. Exact fractions, so rhythms never drift.
+type Time = Rational
+
+data Span = Span {from, to :: Time}
+
+data Event a = Event {start, stop :: Time, value :: a}
+  deriving (Eq, Show)
+
+data Pattern a = Pattern {cycles :: Integer, query :: Span -> [Event a]}
 
 instance Functor Pattern where
-  fmap f (Pattern n q) = Pattern n (\s -> [ Event a b (f v) | Event a b v <- q s ])
+  fmap f rhythm = rhythm {query = map (mapValue f) . query rhythm}
+    where
+      mapValue g event = event {value = g (value event)}
 
--- Things that can be moved about in time: patterns, signals and lights.
+-- | Things that can be moved about in time: patterns, signals and lights.
 class InTime a where
   late :: Time -> a -> a
   slow :: Time -> a -> a
 
-fast :: InTime a => Time -> a -> a
-fast n = slow (1 / n)
+fast :: (InTime a) => Time -> a -> a
+fast factor = slow (1 / factor)
 
 instance InTime (Pattern a) where
-  late d (Pattern n q) = Pattern n (\(Span a b) ->
-    [ Event (s + d) (e + d) v | Event s e v <- q (Span (a - d) (b - d)) ])
-  slow k (Pattern n q) = Pattern (ceilingTo (fromInteger n * k)) (\(Span a b) ->
-    [ Event (s * k) (e * k) v | Event s e v <- q (Span (a / k) (b / k)) ])
-    where ceilingTo r = head [ m | i <- [1 ..], let x = r * fromInteger i
-                                 , let m = round x, fromInteger m == x ]
+  late wait rhythm = rhythm {query = retimed (+ wait) (subtract wait) rhythm}
+  slow factor rhythm =
+    Pattern
+      { -- The fewest whole cycles that hold a whole number of repeats.
+        cycles = numerator (fromInteger (cycles rhythm) * factor),
+        query = retimed (* factor) (/ factor) rhythm
+      }
 
-steps :: [Maybe a] -> Pattern a               -- one cycle, repeated forever
-steps xs = Pattern 1 (\(Span a b) ->
-  [ Event s e v
-  | c <- [floor a .. floor b :: Integer]
-  , (i, Just v) <- zip [0 ..] xs
-  , let s = fromInteger c + fromInteger i / n
-        e = s + 1 / n
-  , s <= b, e > a ])
-  where n = fromIntegral (length xs)
+-- | Ask the pattern in its own time, and give the answer in ours.
+retimed :: (Time -> Time) -> (Time -> Time) -> Pattern a -> Span -> [Event a]
+retimed toOurs toIts rhythm (Span begin end) =
+  [ Event (toOurs eventStart) (toOurs eventStop) v
+    | Event eventStart eventStop v <- query rhythm (Span (toIts begin) (toIts end))
+  ]
 
-euclid :: Int -> Int -> Pattern Double        -- k hits spread over n steps
-euclid k n = steps [ if i * k `mod` n < k then Just 1 else Nothing | i <- [0 .. n - 1] ]
+-- | An event that starts exactly at the end of the span counts, so asking about a single moment
+-- finds what starts there. One that stops exactly at its beginning doesn't.
+touches :: Event a -> Span -> Bool
+touches event (Span begin end) = start event <= end && stop event > begin
 
-stack :: [Pattern a] -> Pattern a             -- all at once
-stack ps = Pattern (foldr (lcm . cycles) 1 ps) (\s -> concatMap (`query` s) ps)
+-- | The whole cycles that a span reaches into.
+cyclesIn :: Span -> [Integer]
+cyclesIn (Span begin end) = [floor begin .. floor end]
 
-rev :: Pattern a -> Pattern a                 -- each cycle backwards
-rev (Pattern n q) = Pattern n (\(Span a b) ->
-  [ Event s e v | c <- [floor a .. floor b :: Integer]
-  , let flipped t = 2 * fromInteger c + 1 - t
-  , Event s' e' v <- q (Span (fromInteger c) (fromInteger c + 1))
-  , s' >= fromInteger c, s' < fromInteger c + 1
-  , let { s = flipped e'; e = flipped s' }, s <= b, e > a ])
+oneCycle :: Integer -> Span
+oneCycle cycleNo = Span (fromInteger cycleNo) (fromInteger cycleNo + 1)
 
+-- | One cycle of equal steps, repeated forever. Nothing is a rest.
+steps :: [Maybe a] -> Pattern a
+steps slots = Pattern 1 $ \window ->
+  [ event
+    | cycleNo <- cyclesIn window,
+      (slotNo, Just v) <- zip [0 ..] slots,
+      let slotStart = fromInteger cycleNo + fromInteger slotNo / count,
+      let event = Event slotStart (slotStart + 1 / count) v,
+      event `touches` window
+  ]
+  where
+    count = fromIntegral (length slots)
+
+-- | Some hits, spread as evenly as they'll go over some steps.
+euclid :: Int -> Int -> Pattern Double
+euclid hits count = steps [if isHit step then Just 1 else Nothing | step <- [0 .. count - 1]]
+  where
+    isHit step = step * hits `mod` count < hits
+
+-- | All at once.
+stack :: [Pattern a] -> Pattern a
+stack layers = Pattern (foldr (lcm . cycles) 1 layers) (\window -> concatMap (`query` window) layers)
+
+-- | Each cycle backwards. See 'every' for its limit.
+rev :: Pattern a -> Pattern a
+rev rhythm = rhythm {query = reversed}
+  where
+    reversed window =
+      [ event
+        | cycleNo <- cyclesIn window,
+          Event oldStart oldStop v <- query rhythm (oneCycle cycleNo),
+          floor oldStart == cycleNo,
+          let mirror t = 2 * fromInteger cycleNo + 1 - t,
+          let event = Event (mirror oldStop) (mirror oldStart) v,
+          event `touches` window
+      ]
+
+-- | Change the last of every so many cycles. An event belongs to the cycle it starts in.
+--
+-- Limit, shared with 'rev': an event has to end in the cycle it starts in. A longer one, such as
+-- `slow 2` makes, is missing from a span that lies outside its own cycle.
 every :: Integer -> (Pattern a -> Pattern a) -> Pattern a -> Pattern a
-every k f p = Pattern (k * lcm (cycles p) (cycles (f p))) (\(Span a b) ->
-  [ ev | c <- [floor a .. floor b :: Integer]
-  , ev <- query (if c `mod` k == k - 1 then f p else p) (Span (fromInteger c) (fromInteger c + 1))
-  , floor (start ev) == c, start ev <= b, stop ev > a ])
+every count change usual = Pattern (count * lcm (cycles usual) (cycles changed)) $ \window ->
+  [ event
+    | cycleNo <- cyclesIn window,
+      let current = if cycleNo `mod` count == count - 1 then changed else usual,
+      event <- query current (oneCycle cycleNo),
+      floor (start event) == cycleNo,
+      event `touches` window
+  ]
+  where
+    changed = change usual

@@ -1,0 +1,22 @@
+# HLint's settings for haskell/. The rules, and why: STYLE.md. Run by `make style`.
+
+# Functions that can crash. An empty list, a missing value or bad text should be handled where it happens.
+- functions:
+    - {name: [head, tail, init, last, "!!", cycle], within: [], message: "Crashes on some lists: match on the list instead"}
+    - {name: [foldr1, foldl1], within: [], message: "Crashes on an empty list: fold from a starting value"}
+    - {name: [Data.Maybe.fromJust], within: [], message: "Crashes on Nothing: use case, or fromMaybe"}
+    - {name: [read], within: [], message: "Crashes on bad text: use Text.Read.readMaybe"}
+    - {name: [toEnum, succ, pred], within: [], message: "Crashes outside the type's range"}
+    - {name: [undefined], within: [], message: "Crashes: finish it, or return an Either"}
+    - {name: [error, errorWithoutStackTrace, throw], within: [Table], message: "Return an Either. Only Table.require may crash, for bugs in this program"}
+    - {name: [unsafePerformIO, System.IO.Unsafe.unsafePerformIO], within: [Signal], message: "Only Signal.hs hides state, to share equal sums"}
+    - {name: [trace, traceShow], within: [], message: "Left over from debugging"}
+
+# Ask before using these: they make types hard to read.
+- extensions:
+    - default: true
+    - {name: [GADTs, TypeFamilies, DataKinds, RankNTypes, FunctionalDependencies, UndecidableInstances, TemplateHaskell, RecordWildCards], within: []}
+
+# Turned up from advice to rules.
+- error: {name: Avoid restricted function}
+- error: {name: Avoid restricted extensions}

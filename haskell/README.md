@@ -2,7 +2,8 @@
 
 Effects written in real Haskell. **Nothing here is agreed, and nothing merges.** Asked for by Benjamin, 28 December 2026.
 
-`make check` builds it and compares the board's player with the plain meaning of each effect.
+`make check` builds it, tries the laws about time on random rhythms, and compares the board's player with the plain
+meaning of each effect. `make style` checks the rules in [STYLE.md](STYLE.md): read those before changing anything.
 
 | Where | What |
 |---|---|
@@ -10,8 +11,11 @@ Effects written in real Haskell. **Nothing here is agreed, and nothing merges.**
 | `lights/Pattern.hs` | Things that happen: Tidal's idea, written from scratch |
 | `lights/Signal.hs` | Things that flow, envelopes, delays, and hooks from outside |
 | `lights/Light.hs` | Colours and layers |
-| `lights/Program.hs` | Turns an effect into a list of sums for the board, or into C |
+| `lights/Program.hs` | Turns an effect into a list of sums for the board |
+| `lights/Encode.hs`, `lights/CSource.hs` | Write that list as bytes for the board, or as C |
+| `lights/Table.hs` | A small map, so that MicroHs needs no package |
 | `lights/Reference.hs` | The slow, obvious meaning, to check against |
+| `test/Properties.hs` | Laws about time, tried on random rhythms |
 | `board/main/player.c` | Checks and runs that list on the ESP32 |
 | `copilot/Main.hs` | The same effects through NASA's Copilot |
 | `microhs/` | How MicroHs was tried: in wasm, and on the chip itself |
@@ -28,6 +32,8 @@ before that. What's left has no loops or jumps, so the board can check it and kn
 - `if`, `<` and pattern matching don't work on a `Signal`, as its value isn't known yet. Use `choose` and `above`.
   Getting it wrong is a type error.
 - Recursion has to stop at a depth known beforehand.
+- `rev` and `every` need notes that end in the cycle they start in. A longer one, as `slow 2` can make, goes missing
+  part of the way through.
 - No noise, sound or touch input yet. No fire or trails: a light can't see its neighbours.
 - `delay` on a `phase` is exact only while the speed is steady.
 - Time is a 32-bit float on the board, so after a day it moves in steps of 8 ms.

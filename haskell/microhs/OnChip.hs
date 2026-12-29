@@ -1,63 +1,86 @@
-module Main(main) where
--- A rhythm played on lights. Tidal's idea (a pattern answers "which events
--- touch this span?") with a sound-style ADSR envelope to turn it into light.
+-- | Sketch.hs with time as a Float, to measure MicroHs on the chip itself.
+module Main (main) where
 
+-- | 1 is one cycle.
+type Time = Float
 
-type Time     = Float                      -- 1 = one cycle
-data Span     = Span Time Time
-data Event a  = Event { start, stop :: Time, value :: a }
+data Span = Span Time Time
 
-type Pattern a = Span -> [Event a]            -- things that happen
-type Signal a  = Time -> a                    -- things that flow
-type Light     = Float -> Signal Float      -- height 0..1, then time
+data Event a = Event Time Time a
+
+-- | Things that happen: which events touch this span?
+type Pattern a = Span -> [Event a]
+
+-- | Things that flow.
+type Signal a = Time -> a
+
+-- | From a height, 0 to 1, to its brightness over time.
+type Light = Float -> Signal Float
 
 -- Patterns -----------------------------------------------------------------
 
-steps :: [Maybe a] -> Pattern a               -- one cycle, repeated forever
-steps xs (Span a b) =
-  [ Event s e v
-  | c <- [floor a .. floor b :: Integer]
-  , (i, Just v) <- zip [0 ..] xs
-  , let s = fromInteger c + i / n
-        e = s + 1 / n
-  , s <= b, e > a ]
-  where n = fromIntegral (length xs)
+-- | One cycle of equal steps, repeated forever. Nothing is a rest.
+steps :: [Maybe a] -> Pattern a
+steps slots (Span begin end) =
+  [ Event start stop value
+    | cycleNo <- [floor begin .. floor end :: Integer],
+      (slotNo, Just value) <- zip [0 ..] slots,
+      let start = fromInteger cycleNo + slotNo / count,
+      let stop = start + 1 / count,
+      start <= end,
+      stop > begin
+  ]
+  where
+    count = fromIntegral (length slots)
 
-euclid :: Int -> Int -> Pattern Float        -- k hits spread over n steps
-euclid k n = steps [ if i * k `mod` n < k then Just 1 else Nothing | i <- [0 .. n - 1] ]
+-- | Some hits, spread as evenly as they'll go over some steps.
+euclid :: Int -> Int -> Pattern Float
+euclid hits count = steps [if isHit step then Just 1 else Nothing | step <- [0 .. count - 1]]
+  where
+    isHit step = step * hits `mod` count < hits
 
 late :: Time -> Pattern a -> Pattern a
-late d p (Span a b) = [ Event (s + d) (e + d) v | Event s e v <- p (Span (a - d) (b - d)) ]
+late wait rhythm (Span begin end) =
+  [Event (start + wait) (stop + wait) value | Event start stop value <- rhythm (Span (begin - wait) (end - wait))]
 
 -- Envelope -----------------------------------------------------------------
 
-data Env = Env { attack, decay, sustain, release :: Float }
+-- | How a note swells and fades. `sustain` is a brightness; the others are times.
+data Env = Env {attack, decay, sustain, release :: Float}
 
-level :: Env -> Float -> Float -> Float    -- how long held, time since start
-level env held t
-  | t < 0     = 0
-  | t < held  = on t
-  | otherwise = on held * max 0 (1 - (t - held) / release env)
-  where on x | x < attack env = x / attack env
-             | otherwise      = max (sustain env)
-                                    (1 - (1 - sustain env) * (x - attack env) / decay env)
+-- | How far a note has swelled, from how long it's held and how long ago it began.
+level :: Env -> Float -> Float -> Float
+level env held age
+  | age < 0 = 0
+  | age < held = whileHeld age
+  | otherwise = whileHeld held * max 0 (1 - (age - held) / release env)
+  where
+    whileHeld since
+      | since < attack env = since / attack env
+      | otherwise = max (sustain env) (1 - (1 - sustain env) * (since - attack env) / decay env)
 
+-- | A rhythm as brightness. Where notes overlap, the brightest wins.
 play :: Env -> Pattern Float -> Signal Float
-play env p t = maximum (0 : [ v * level env (num (e - s)) (num (t - s)) | Event s e v <- p recent ])
-  where recent = Span (t - release env) t   -- includes notes let go but still ringing
-
-num :: Time -> Float
-num = id
+play env rhythm now = maximum (0 : map brightness (rhythm recent))
+  where
+    -- Notes that were let go may still be ringing.
+    recent = Span (now - release env) now
+    brightness (Event start stop value) = value * level env (stop - start) (now - start)
 
 -- A light ------------------------------------------------------------------
 
+-- | Each height hears the rhythm a little later.
 climb :: Env -> Pattern Float -> Light
-climb env p height = play env (late (height) p)
+climb env rhythm height = play env (late height rhythm)
 
-pluck, ring :: Env
-pluck = Env { attack = 0.01, decay = 0.1, sustain = 0.2, release = 0.02 }
-ring  = Env { attack = 0.03, decay = 0.1, sustain = 0.6, release = 0.5  }
+ring :: Env
+ring = Env {attack = 0.03, decay = 0.1, sustain = 0.6, release = 0.5}
 
 foreign import ccall "report" report :: Int -> IO ()
+
+-- | Ten heights at four moments, one at a time so that onchip.c can count what each costs.
 main :: IO ()
-main = mapM_ report [ round (255 * climb ring (euclid 3 8) (fromIntegral y / 32) (fromIntegral x / 128)) | x <- [100 .. 103 :: Int], y <- [0 .. 9 :: Int] ]
+main = mapM_ report [shade y column | column <- [100 .. 103], y <- [0 .. 9]]
+  where
+    shade :: Int -> Int -> Int
+    shade y column = round (255 * climb ring (euclid 3 8) (fromIntegral y / 32) (fromIntegral column / 128))

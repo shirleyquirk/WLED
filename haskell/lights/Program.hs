@@ -1,167 +1,235 @@
--- Turns a finished Light into what the board runs: a list of sums done once a
+-- | Turns a finished Light into what the board runs: a list of sums done once a
 -- frame, a list done for every light, and the rhythms as short tables. There are no
 -- jumps, so the board can check it, and know its cost, before running it.
-module Program (Program(..), program, bytes, cSource) where
+--
+-- Encode.hs writes a program as bytes, and CSource.hs as C.
+module Program
+  ( Program (..),
+    Slot (..),
+    Step (..),
+    RhythmTable (..),
+    Note (..),
+    ProgramError (..),
+    Limited (..),
+    explain,
+    program,
+    firstFreeSlot,
+  )
+where
 
-import Data.List (partition, sortBy)
-import Pattern
+import Data.List (foldl', nub, partition, sortOn)
+import Light (Light (..))
+import Pattern (Event (..), Pattern (..), Span (..))
 import Signal
-import Light
-import Table
+import Table (Table)
+import qualified Table
 
-data Where = S Int | V Int deriving Eq        -- the same for every light, or one for each
+-- | Where a number is kept: one for all the lights, or one for each.
+data Slot = Shared Int | PerLight Int
+  deriving (Eq)
 
-data Step = Step Int Where [Where] | PlayStep Where Where Int [Where]
+-- | One sum. The first slot is where the answer goes.
+data Step
+  = UnaryStep Slot UnaryOp Slot
+  | BinaryStep Slot BinaryOp Slot Slot
+  | -- | Its speed, and which of the phases it is.
+    PhaseStep Slot Slot Int
+  | -- | Which table, the time, and the envelope.
+    PlayStep Slot Int Slot (Envelope Slot)
 
+-- | The shared slots hold the constants, then the time, then the knobs, then `perFrame`'s answers.
 data Program = Program
-  { consts :: [Double], knobs :: [(String, Double, Double, Double)]
-  , tables :: [(Integer, [(Double, Double, Double)])]
-  , phases, scalars, vectors :: Int, perFrame, perLight :: [Step], out :: [Where] }
+  { constants :: [Double],
+    knobs :: [Knob],
+    tables :: [RhythmTable],
+    phaseCount, sharedCount, perLightCount :: Int,
+    perFrame, perLight :: [Step],
+    -- | Red, green and blue.
+    outputSlots :: [Slot]
+  }
 
-program :: Light -> Program
-program (Light r g b c) = Program
-  { consts = [ v | Const v <- map op cs ]
-  , knobs = [ (n, v, lo, hi) | Knob n v lo hi <- map op ks ]
-  , tables = map (table . fst) plays
-  , phases = length ps
-  , scalars = length fixed + length frame
-  , vectors = most'
-  , perFrame = map (step homes) frame
-  , perLight = lightSteps
-  , out = map (at finals) outs }
+-- | One time round a rhythm. `period` is in cycles.
+data RhythmTable = RhythmTable {period :: Integer, notes :: [Note]}
+
+data Note = Note {noteStart, noteStop, strength :: Double}
+
+-- | What can be wrong with an effect.
+data ProgramError
+  = EnvelopeVariesByLight
+  | PhaseSpeedVariesByLight
+  | ReleaseHasNoLimit
+  | -- | What there's too much of, how many it needs, and how many fit.
+    TooBig Limited Int Int
+  deriving (Eq, Show)
+
+data Limited = SharedNumbers | PerLightNumbers | Phases | Rhythms
+  deriving (Eq, Show)
+
+explain :: ProgramError -> String
+explain problem = case problem of
+  EnvelopeVariesByLight -> "an envelope has to be the same for every light"
+  PhaseSpeedVariesByLight -> "a phase needs the same speed for every light: use delay"
+  ReleaseHasNoLimit -> "a release needs a limit: use a number, a knob or clamp"
+  TooBig what needed most ->
+    "too big for one program: it needs " ++ show needed ++ " " ++ describe what ++ ", and " ++ show most ++ " fit"
   where
-    outs = rewrite plain [ clamp 0 1 (v * c) | v <- [r, g, b] ]
-    plain s new = case op s of { Named _ -> head new; _ -> rebuild s new }
-    nodes = reach outs
-    varies = foldl (\t s -> put (ident s) (isPlace s || any (look t) (args s)) t) empty nodes
-    isPlace s = case op s of { Place _ -> True; _ -> False }
-    look t s = maybe (error "lost a signal") id (find (ident s) t)
-    isConst s = case op s of { Const _ -> True; _ -> False }
-    isKnob s = case op s of { Knob _ _ _ _ -> True; _ -> False }
-    isNow s = case op s of { Now -> True; _ -> False }
+    describe what = case what of
+      SharedNumbers -> "shared numbers"
+      PerLightNumbers -> "numbers for each light"
+      Phases -> "phases"
+      Rhythms -> "rhythms"
 
-    (lights, still) = partition (look varies) nodes
-    (cs, still') = partition isConst still
-    (ks, still'') = partition isKnob still'
-    frame = filter (not . isNow) still''
-    fixed = cs ++ [time] ++ ks
-    ps = [ s | s <- nodes, Phase <- [op s] ]
-    plays = [ (s, length (args s)) | s <- nodes, Play _ _ <- [op s] ]
+-- | The first per-light slots always hold x, y and height.
+firstFreeSlot :: Int
+firstFreeSlot = 3
 
-    homes = foldl (\t (s, i) -> put (ident s) (S i) t) empty (zip (fixed ++ frame) [0 ..])
-    at t s = look t s
-    index s xs = length (takeWhile ((/= ident s) . ident) xs)
-
-    step t s = make' (at t s) (map (at t) (args s)) s
-    make' d as s = case op s of
-      Play _ _ | all (not . look varies) (tail (args s)) -> PlayStep d (head as) (index s (map fst plays)) (tail as)
-               | otherwise -> error "an envelope has to be the same for every light"
-      Phase | look varies (head (args s)) -> error "a phase needs the same speed for every light: use delay"
-            | otherwise -> Step 0 d (as ++ [S (index s ps)])
-      o -> Step (code o) d as
-
-    -- Reuse a slot once nothing later needs it.
-    work = filter (not . isPlace) lights
-    lastUse = foldl (\t (i, s) -> foldl (\t' a -> put (ident a) i t') t (args s)) empty (zip [0 :: Int ..] work)
-    keep = foldl (\t s -> put (ident s) () t) empty outs
-    placed = foldl (\t s -> case op s of { Place i -> put (ident s) (V i) t; _ -> t }) homes lights
-    (finals, _, most', backwards) = foldl assign (placed, [], 3, []) (zip [0 ..] work)
-    lightSteps = reverse backwards
-    assign (t, free, top, done) (i, s) =
-      let as = map (at t) (args s)
-          dead = unique [ v | a <- args s, V v <- [at t a], v > 2, find (ident a) lastUse == Just i
-                            , Nothing <- [find (ident a) keep] ]
-          pool = dead ++ free
-          (v', rest, top') = case pool of { v : vs -> (v, vs, top); [] -> (top, [], top + 1) }
-          t' = put (ident s) (V v') t
-      in (t', rest, top', make' (V v') as s : done)
-    unique = foldr (\v vs -> if v `elem` vs then vs else v : vs) []
-
--- One time round a rhythm, plus anything from before that may still be ringing.
-table :: Signal -> (Integer, [(Double, Double, Double)])
-table s = case (op s, args s) of
-  (Play _ (Pattern n q), [_, _, _, _, r]) ->
-    let ring' = atMost r
-        evs = q (Span (negate (toRational ring')) (fromInteger n))
-    in (n, sortBy (\(a, _, _) (b, _, _) -> compare a b)
-             [ (num a, num b, v) | Event a b v <- evs, num a < fromInteger n, num b + ring' > 0 ])
-  _ -> error "not a rhythm"
-  where num t = fromRational t :: Double
-
-atMost :: Signal -> Double
-atMost s = maybe (error "a release needs a limit: use a number, a knob or clamp") id (limit s)
-  where limit a = case (op a, args a) of
-          (Const v, _) -> Just v
-          (Knob _ _ _ high, _) -> Just high
-          (Named _, [b]) -> limit b
-          (Max, [b, c]) -> max <$> limit b <*> limit c
-          (Min, [b, c]) -> case (limit b, limit c) of
-            (Just p, Just q) -> Just (min p q); (Nothing, q) -> q; (p, _) -> p
-          _ -> Nothing
-
-code :: Op -> Int
-code o = case o of
-  Add -> 1; Sub -> 2; Mul -> 3; Div -> 4; Min -> 5; Max -> 6; Above -> 7
-  Sine -> 8; Root -> 9; Abs -> 10; Floor -> 11
-  _ -> error "not a sum"
-
--- For the board ----------------------------------------------------------------
-
-bytes :: Program -> [Int]
-bytes p
-  | scalars p > 224 || vectors p > 32 = error "too big for one program"
-  | otherwise =
-      [ 76, scalars p, vectors p, length (knobs p), phases p, length (tables p), length (consts p), 0 ]
-      ++ short (length pf) ++ short (length pl)
-      ++ concatMap float (consts p)
-      ++ concat [ concatMap float [v, lo, hi] | (_, v, lo, hi) <- knobs p ]
-      ++ concat [ float (fromInteger n) ++ short (length es) ++ [0, 0]
-                  ++ concat [ concatMap float [a, b, v] | (a, b, v) <- es ] | (n, es) <- tables p ]
-      ++ pf ++ pl ++ map place (out p) ++ [0]
-  where pf = concatMap enc (perFrame p)
-        pl = concatMap enc (perLight p)
-        short n = [n `mod` 256, n `div` 256]
-        place (S i) = i
-        place (V i) = 224 + i
-        enc (Step o d as) = take 4 (o : place d : map place as ++ [0])
-        enc (PlayStep d t n es) = [12, place d, place t, n] ++ map place es
-
-float :: Double -> [Int]
-float v
-  | m == 0 || e' <= 0 = [0, 0, 0, 0]
-  | otherwise = [ fromInteger (bits `div` 256 ^ i `mod` 256) | i <- [0 .. 3 :: Int] ]
-  where (m, e) = decodeFloat (realToFrac v :: Float)
-        e' = e + 150
-        bits = (if m < 0 then 2 ^ (31 :: Int) else 0) + toInteger e' * 2 ^ (23 :: Int) + abs m - 2 ^ (23 :: Int)
-
--- For comparison: the same sums as plain C ----------------------------------------
-
-cSource :: String -> Program -> String
-cSource name p = unlines $
-  [ "static const float " ++ name ++ "_t" ++ show i ++ "[] = {" ++ concat [ f v ++ "," | (a, b, c) <- es, v <- [a, b, c] ] ++ "};"
-  | (i, (_, es)) <- zip [0 :: Int ..] (tables p) ] ++
-  [ "static void " ++ name ++ "_c(const float *px, const float *py, const float *ph, int n, float now, float dt, const float *knob, float *phase, uint8_t *o) {" ] ++
-  [ "  const float s" ++ show i ++ " = " ++ f v ++ ";" | (i, v) <- zip [0 :: Int ..] (consts p) ] ++
-  [ "  const float s" ++ show nc ++ " = now;" ] ++
-  [ "  const float s" ++ show (nc + 1 + i) ++ " = knob[" ++ show i ++ "];" | i <- [0 .. length (knobs p) - 1] ] ++
-  map (("  const float " ++) . stmt) (perFrame p) ++
-  [ "  float " ++ concat [ "v" ++ show i ++ ", " | i <- [3 .. vectors p - 1] ] ++ "unused; (void)unused;" ] ++
-  [ "  for (int i = 0; i < n; i++, o += 3) {" ] ++
-  map (("    " ++) . stmt) (perLight p) ++
-  [ "    o[" ++ show i ++ "] = (uint8_t)(" ++ nm w ++ " * 255.0f + 0.5f);" | (i, w) <- zip [0 :: Int ..] (out p) ] ++
-  [ "  }", "}" ]
+program :: Light -> Either ProgramError Program
+program light = do
+  frameSteps <- concat <$> traverse (stepFor slots) frameSignals
+  lightSteps <- concat <$> traverse (stepFor slots) lightSignals
+  rhythmTables <- traverse rhythmTable [(rhythm, release envelope) | Play rhythm _ envelope <- map node signals]
+  fits
+    Program
+      { constants = [number | Const number <- map node constantSignals],
+        knobs = [it | KnobNode it <- map node knobSignals],
+        tables = rhythmTables,
+        phaseCount = length phaseSignals,
+        sharedCount = length sharedSignals,
+        perLightCount = slotCount,
+        perFrame = frameSteps,
+        perLight = lightSteps,
+        outputSlots = map (slotOf slots) outputs
+      }
   where
-    nc = length (consts p)
-    f v = "(float)" ++ show v
-    nm (S i) = "s" ++ show i
-    nm (V 0) = "px[i]"; nm (V 1) = "py[i]"; nm (V 2) = "ph[i]"
-    nm (V i) = "v" ++ show i
-    stmt (PlayStep d t n es) = nm d ++ " = play(" ++ name ++ "_t" ++ show n ++ ", " ++ show (length (snd (tables p !! n)))
-      ++ ", " ++ show (fst (tables p !! n)) ++ ", " ++ nm t ++ concatMap ((", " ++) . nm) es ++ ");"
-    stmt (Step 0 d [a, S i]) = nm d ++ " = (phase[" ++ show i ++ "] += " ++ nm a ++ " * dt);"
-    stmt (Step o d as) = nm d ++ " = " ++ expr o (map nm as) ++ ";"
-    expr o [a, b] = case o of
-      1 -> a ++ " + " ++ b; 2 -> a ++ " - " ++ b; 3 -> a ++ " * " ++ b
-      _ -> (["divide", "lower", "higher", "above"] !! (o - 4)) ++ "(" ++ a ++ ", " ++ b ++ ")"
-    expr o [a] = (["wave", "root", "fabsf", "whole"] !! (o - 8)) ++ "(" ++ a ++ ")"
-    expr _ _ = error "not a sum"
+    outputs = map finish [red, green, blue]
+    finish channel = rewrite forgetNames (clamp 0 1 (channel light * cover light))
+    signals = reach outputs
+
+    -- Sort the signals by when they are worked out.
+    varies = variesByLight signals
+    (varying, steady) = partition (\signal -> Table.require (ident signal) varies) signals
+    (constantSignals, notConstant) = partition isConstant steady
+    (knobSignals, notKnob) = partition isKnob notConstant
+    frameSignals = filter (not . isNow) notKnob
+    lightSignals = filter (not . isPlace) varying
+    sharedSignals = constantSignals ++ [time] ++ knobSignals ++ frameSignals
+
+    phaseSignals = [signal | signal <- signals, Phase _ <- [node signal]]
+    rhythmSignals = [signal | signal <- signals, Play {} <- [node signal]]
+
+    -- Give each one a place to keep its answer.
+    sharedSlots = Table.fromPairs (zip (map ident sharedSignals) (map Shared [0 ..]))
+    placeSlots = [(ident signal, PerLight (fromEnum axis)) | signal <- varying, Place axis <- [node signal]]
+    knownSlots = foldl' (\table (key, slot) -> Table.put key slot table) sharedSlots placeSlots
+    (slots, slotCount) = shareSlots knownSlots outputs lightSignals
+
+    stepFor = stepWith varies (numbered phaseSignals) (numbered rhythmSignals)
+    numbered these = Table.fromPairs (zip (map ident these) [0 ..])
+
+-- | Names have done their work once an effect is finished.
+forgetNames :: Node Signal -> Signal
+forgetNames sums = case sums of
+  Named _ inner -> inner
+  _ -> rebuild sums
+
+isConstant, isKnob, isNow, isPlace :: Signal -> Bool
+isConstant signal = case node signal of Const _ -> True; _ -> False
+isKnob signal = case node signal of KnobNode _ -> True; _ -> False
+isNow signal = case node signal of Now -> True; _ -> False
+isPlace signal = case node signal of Place _ -> True; _ -> False
+
+-- | Whether each signal differs from one light to the next: it does if anything it uses does.
+variesByLight :: [Signal] -> Table Bool
+variesByLight = foldl' addSignal Table.empty
+  where
+    addSignal table signal =
+      Table.put (ident signal) (isPlace signal || any (\input -> Table.require (ident input) table) (inputs signal)) table
+
+slotOf :: Table Slot -> Signal -> Slot
+slotOf slots signal = Table.require (ident signal) slots
+
+-- | The step for a signal, or none if it needs no work. Takes which signals vary by light, and
+-- the numbers of the phases and rhythms.
+stepWith :: Table Bool -> Table Int -> Table Int -> Table Slot -> Signal -> Either ProgramError [Step]
+stepWith varies phaseNumbers rhythmNumbers slots signal = case node signal of
+  Unary op a -> Right [UnaryStep answer op (slot a)]
+  Binary op a b -> Right [BinaryStep answer op (slot a) (slot b)]
+  Phase speed
+    | variesHere speed -> Left PhaseSpeedVariesByLight
+    | otherwise -> Right [PhaseStep answer (slot speed) (Table.require (ident signal) phaseNumbers)]
+  Play _ clock envelope
+    | any variesHere envelope -> Left EnvelopeVariesByLight
+    | otherwise -> Right [PlayStep answer (Table.require (ident signal) rhythmNumbers) (slot clock) (fmap slot envelope)]
+  -- The player fills these in itself.
+  Const _ -> Right []
+  Now -> Right []
+  Place _ -> Right []
+  KnobNode _ -> Right []
+  -- 'forgetNames' has already taken these out.
+  Named _ _ -> Right []
+  where
+    answer = slot signal
+    slot = slotOf slots
+    variesHere input = Table.require (ident input) varies
+
+-- | Give each per-light sum a slot, using one again once nothing later needs what's in it.
+-- Also says how many slots that takes.
+shareSlots :: Table Slot -> [Signal] -> [Signal] -> (Table Slot, Int)
+shareSlots knownSlots outputs signals = (finalSlots, finalCount)
+  where
+    (finalSlots, _, finalCount) = foldl' assign (knownSlots, [], firstFreeSlot) (zip [0 ..] signals)
+
+    assign (slots, free, count) (position, signal) = case finished ++ free of
+      reused : stillFree -> (keepIn reused, stillFree, count)
+      [] -> (keepIn count, [], count + 1)
+      where
+        keepIn slot = Table.put (ident signal) (PerLight slot) slots
+        finished =
+          nub
+            [ slot
+              | input <- inputs signal,
+                PerLight slot <- [slotOf slots input],
+                slot >= firstFreeSlot,
+                Table.find (ident input) lastUses == Just position,
+                ident input `notElem` map ident outputs
+            ]
+
+    lastUses :: Table Int
+    lastUses = Table.fromPairs [(ident input, position) | (position, signal) <- zip [0 ..] signals, input <- inputs signal]
+
+-- | One time round a rhythm, plus anything from before that may still be ringing.
+rhythmTable :: (Rhythm, Signal) -> Either ProgramError RhythmTable
+rhythmTable (rhythm, releaseTime) = do
+  longestRing <- maybe (Left ReleaseHasNoLimit) Right (upperLimit releaseTime)
+  let Pattern count events = rhythmPattern rhythm
+      end = fromInteger count
+      window = Span (negate (toRational longestRing)) (fromInteger count)
+      heard note = noteStart note < end && noteStop note + longestRing > 0
+      toNote event = Note (fromRational (start event)) (fromRational (stop event)) (value event)
+  Right (RhythmTable count (sortOn noteStart (filter heard (map toNote (events window)))))
+
+-- | The most a signal can ever be, if that's plain from how it's made.
+upperLimit :: Signal -> Maybe Double
+upperLimit signal = case node signal of
+  Const number -> Just number
+  KnobNode it -> Just (knobHighest it)
+  Named _ inner -> upperLimit inner
+  Binary Max a b -> max <$> upperLimit a <*> upperLimit b
+  Binary Min a b -> case (upperLimit a, upperLimit b) of
+    (Just limitA, Just limitB) -> Just (min limitA limitB)
+    (Nothing, limitB) -> limitB
+    (limitA, Nothing) -> limitA
+  _ -> Nothing
+
+-- | The same limits as board/main/player.h.
+fits :: Program -> Either ProgramError Program
+fits finished = case [TooBig what needed most | (what, needed, most) <- sizes, needed > most] of
+  problem : _ -> Left problem
+  [] -> Right finished
+  where
+    sizes =
+      [ (SharedNumbers, sharedCount finished, 224),
+        (PerLightNumbers, perLightCount finished, 32),
+        (Phases, phaseCount finished, 16),
+        (Rhythms, length (tables finished), 16)
+      ]

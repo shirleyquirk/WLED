@@ -1,20 +1,59 @@
-module Main where
+-- | Writes programs.h for the board, and expected.txt for board/check.c to compare with.
+module Main (main) where
 
-import Effects
-import Program
-import Reference
+import CSource (cSource)
+import Effects (effects)
+import Encode (bytes)
+import Light (Light)
+import Program (Program (..), explain, firstFreeSlot, program)
+import Reference (Position (..), frames)
+import System.Exit (exitFailure)
 
--- programs.h for the board; expected.txt for the check.
 main :: IO ()
-main = do
-  writeFile "programs.h" (concat
-    [ cSource n p ++ "static const uint8_t " ++ n ++ "_b[] __attribute__((aligned(4))) = {" ++ concatMap ((++ ",") . show) (bytes p) ++ "};\n"
-    | (n, l) <- effects, let p = program l ]
-    ++ "#define EVERY(X) " ++ concat [ "X(" ++ n ++ ") " | (n, _) <- effects ] ++ "\n")
-  writeFile "expected.txt" (unlines [ unwords (map show row) | (_, l) <- effects, row <- frames l 0.04 times places ])
-  mapM_ putStrLn [ n ++ ": " ++ show (length (bytes p)) ++ " bytes, " ++ show (length (perFrame p)) ++ " sums a frame, "
-                   ++ show (length (perLight p)) ++ " a light, " ++ show (vectors p - 3) ++ " slots"
-                 | (n, l) <- effects, let p = program l ]
+main = case traverse build effects of
+  Left problem -> putStrLn problem >> exitFailure
+  Right built -> do
+    writeFile "programs.h" (concatMap (uncurry headerEntry) built ++ everyMacro (map fst built))
+    writeFile "expected.txt" (unlines (concatMap (expectedRows . snd) effects))
+    mapM_ (putStrLn . uncurry summary) built
+
+build :: (String, Light) -> Either String (String, Program)
+build (name, light) = case program light of
+  Left problem -> Left (name ++ ": " ++ explain problem)
+  Right finished -> Right (name, finished)
+
+headerEntry :: String -> Program -> String
+headerEntry name finished =
+  cSource name finished
+    ++ ("static const uint8_t " ++ name ++ "_b[] __attribute__((aligned(4))) = {")
+    ++ concatMap ((++ ",") . show) (bytes finished)
+    ++ "};\n"
+
+everyMacro :: [String] -> String
+everyMacro names = "#define EVERY(X) " ++ concat ["X(" ++ name ++ ") " | name <- names] ++ "\n"
+
+summary :: String -> Program -> String
+summary name finished =
+  concat
+    [ name ++ ": ",
+      show (length (bytes finished)) ++ " bytes, ",
+      show (length (perFrame finished)) ++ " sums a frame, ",
+      show (length (perLight finished)) ++ " a light, ",
+      show (perLightCount finished - firstFreeSlot) ++ " slots"
+    ]
+
+-- | One row for each frame. The times and places are the same as in board/check.c.
+expectedRows :: Light -> [String]
+expectedRows light = map (unwords . map show) (frames light frameTime times positions)
   where
-    times = [ 7.5 + 0.04 * fromIntegral i | i <- [0 .. 24 :: Int] ]
-    places = [ (cos a * r, sin a * r, h) | i <- [0 .. 19 :: Int], let { h = fromIntegral i / 19; a = 2.4 * fromIntegral i; r = 0.9 - 0.7 * h } ]
+    frameTime = 0.04
+    times = [7.5 + frameTime * fromIntegral frameNo | frameNo <- [0 .. 24 :: Int]]
+    positions = map spiral [0 .. 19 :: Int]
+
+-- | Twenty lights wound up a cone, like a tree.
+spiral :: Int -> Position
+spiral lightNo = Position (cos angle * width) (sin angle * width) up
+  where
+    up = fromIntegral lightNo / 19
+    angle = 2.4 * fromIntegral lightNo
+    width = 0.9 - 0.7 * up
