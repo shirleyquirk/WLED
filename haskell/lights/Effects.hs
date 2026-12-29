@@ -63,5 +63,16 @@ haze :: Layer
 haze = fromSide $ hot `add` (dim 0.6 . soft 0.25 hot)
   where hot = drawn 24 fire
 
+-- The Nim preview's Halftone: a few big spots, as wide as they're bright, over a dithered canvas. The size
+-- breathes, and the mapping turns whatever the canvas is doing.
+aurora :: Picture
+aurora (Point u v) = dim (clamp 0 1 (3 * n - 0.7)) . palette party . part $ n + time / 60
+  where n = noise (1.7 * u + 40) (1.7 * v + 40 - time / 4)
+        party = [rgb 0.5 0 0.8, rgb 0.9 0 0.2, rgb 1 0.5 0, rgb 0.1 0.6 0.3, rgb 0 0.2 1, rgb 0.5 0 0.8]
+
+halftone :: Layer
+halftone = fromAbove $ spots size 0.3 1 (diffuse 4 . onto 12 $ aurora) . spin (time / 30)
+  where size = knob "size" 0.9 (0.3, 2.5) + 0.33 * wave (phase (5 / 60))
+
 effects :: [(String, Layer)]
-effects = [("swell", swell), ("haze", haze), ("climb", climb), ("ripples", fromAbove ripples), ("comets", fromAbove comets), ("fire", fromSide fire), ("tree", tree)]
+effects = [("halftone", halftone), ("swell", swell), ("haze", haze), ("climb", climb), ("ripples", fromAbove ripples), ("comets", fromAbove comets), ("fire", fromSide fire), ("tree", tree)]

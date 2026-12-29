@@ -8,6 +8,7 @@ typedef struct { float period; int count; const float *notes; } table_t;
 typedef uint16_t cell_t[4];                                 /* red, green, blue, cover */
 typedef struct {
     const uint8_t *frame, *light, *out;
+    bool diffused;                                          /* a canvas in fewer shades */
     bool lights;                                            /* keeps one for each light, not a canvas */
     int across, frameLen, lightLen, now;
     table_t tables[TABLES];

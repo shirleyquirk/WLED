@@ -23,8 +23,9 @@ static void one(const char *name, const uint8_t *b, size_t n) {
     }
     showFree(&s);
     printf("%-8s worst difference of 255: %d  (%d of %d values lit, %d off by more than 3, running total never out by more than %.1f)\n", name, worst, lit, 3 * N * TICKS, off, most);
-    /* Dithering turns a tiny difference into a whole level a tick early or late. It must not add up: rounding to bytes may owe half a step a tick. */
-    if ((!strcmp(name, "swell") ? most > 255 / 12.0 + TICKS / 2.0 : worst > 3) || !lit) bad = 1;
+    /* Dithering turns a tiny difference into a whole level a tick early or late. It must not add up: rounding to bytes may owe half a step a tick.
+       Halftone's cells can land on the other shade when they're on the line between two: allow 2 values in 100. */
+    if ((!strcmp(name, "swell") ? most > 255 / 12.0 + TICKS / 2.0 : !strcmp(name, "halftone") ? off > 3 * N * TICKS / 50 : worst > 3) || !lit) bad = 1;
 }
 /* Damaged shows must be refused, or run harmlessly. */
 static void damage(const uint8_t *from, size_t n) {
@@ -44,6 +45,6 @@ int main(void) {
     for (int i = 0; i < N; i++) { double h = i / 39.0, a = 2.4 * i, r = 0.9 - 0.7 * h; X[i] = cos(a) * r; Y[i] = sin(a) * r; H[i] = h; }
 #define ONE(n) one(#n, n##_b, sizeof n##_b);
     EVERY(ONE)
-    damage(tree_b, sizeof tree_b); damage(swell_b, sizeof swell_b);
+    damage(halftone_b, sizeof halftone_b); damage(tree_b, sizeof tree_b); damage(swell_b, sizeof swell_b);
     return bad;
 }

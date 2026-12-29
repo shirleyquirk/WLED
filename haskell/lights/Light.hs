@@ -114,6 +114,25 @@ trail k p = remember (canvas 30) $ \before -> p `lighten` dim k . before
 drawn :: Parts a => Int -> (Point -> a) -> Point -> a
 drawn n p = remember (canvas n) (const p)
 
+-- A picture that has been drawn has cells. What works on cells, not points, needs one of these.
+newtype Drawn = Drawn Memory
+
+onto :: Int -> Picture -> Drawn
+onto n p = Drawn (same (unsafePerformIO (newName >>= \k -> return (Memory [k] (Cells n) (parts (p here))))))
+  where here = Point (node (Here 0) []) (node (Here 1) [])
+
+-- Fewer shades, passing on what's owed to the next cells (Floyd and Steinberg). Each cell waits for the one before
+-- it, so this can't be written as a function of a point: it's a block built into the board's player.
+diffuse :: Signal -> Drawn -> Drawn
+diffuse shades (Drawn m) = case grid m of
+  Cells n -> Drawn (same m { name = 0 : name m, grid = Diffused n, cell = cell m ++ [shades] })
+  _       -> error "it already has fewer shades"
+
+-- Each cell a soft round spot, and spots may overlap. Size is a radius in cells, up to 2.5. Soft goes from a flat disc
+-- to a peak. Swell is how far a cell's brightness decides its size. Only worked out where asked.
+spots :: Signal -> Signal -> Signal -> Drawn -> Picture
+spots size softness swell (Drawn m) (Point u v) = built [ node (Look i m) [u, v, size, softness, swell] | i <- [0 .. 3] ]
+
 -- A mix of nearby points, each with a weight. Only a canvas has nearby points.
 kernel :: Parts a => [(Signal, Signal, Signal)] -> (Point -> a) -> Point -> a
 kernel spots p at = built (foldr1 (zipWith (+)) [ map (* w) (parts (p (shift u v at))) | (u, v, w) <- spots ])

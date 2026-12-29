@@ -37,6 +37,11 @@ and `$`. Use a name twice and it's a graph, worked out once (`haze`).
 - **`remember`** works out this tick's values from the last tick's, on any spot: `canvas 24` (trails, fire, feedback),
   `everyLight` (dithering over time), or `single` (a number that lags). `drawn 24` uses it to work out a costly picture once.
 
+- **`onto 12`** draws a picture, which gives it cells. Two blocks work on cells and are compiled into the player:
+  `diffuse 4` (fewer shades, with the error passed on) and `spots` (each cell a soft round dot). Each also has a plain
+  Haskell meaning in `Reference.hs`, and `make check` compares the two. `halftone` is the Nim preview's patch of that name.
+  Branch `haskell-halftone` writes spots and ordered dithering in the language itself, which is too big for the board.
+
 Two memories with the same definition are the same memory. Without that, GHC and MicroHs made different numbers of them.
 A hooked memory, or one inside another, isn't shared this way yet: right, but it may cost twice.
 
@@ -51,7 +56,8 @@ canvases that `remember` and `drawn` need. Everything else is worked out just wh
 - A remembered canvas can't be delayed, as only its last tick is kept. That stops the build, but the types don't catch it.
 - Everything ticks with the frame, so trails are shorter at a higher frame rate. The Nim prototype has fixed ticks; this doesn't.
 - What's remembered is from 0 to 1, up to four values, in 16 bits each.
-- `kernel` can't do error diffusion (Floyd-Steinberg), where each pixel waits for the one before it in the same tick.
+- Error diffusion can't be written in the language, as each cell waits for the one before it. It has to be a block in the player.
+- Knobs can't be set while a show runs, so no MIDI or OSC yet.
 - No sound or touch input yet. Not run on a real board, only an emulated ESP32.
 
 ## Measured, 29 December 2026
@@ -61,13 +67,14 @@ instruction takes 2.5 cycles, which is a guess.
 
 | Effect | Sent to the board | Canvas memory | Thousand instructions a frame |
 |---|---|---|---|
-| climb | 308 bytes | none | 431 |
-| ripples | 452 bytes | none | 944 |
-| comets, with trails | 336 bytes | 14.9 KB | 1,064 |
-| fire | 636 bytes | 9.3 KB | 1,554 |
-| swell: a lagging number, dithered at every light | 832 bytes | 6.8 KB | 1,265 |
-| haze: fire used twice, once blurred | 1,040 bytes | 18.6 KB | 3,206 |
-| tree: fire over comets over ripples | 1,652 bytes | 24.4 KB | 3,585 |
+| climb | 308 bytes | none | 432 |
+| ripples | 452 bytes | none | 951 |
+| comets, with trails | 336 bytes | 14.9 KB | 1,054 |
+| fire | 636 bytes | 9.3 KB | 1,537 |
+| swell: a lagging number, dithered at every light | 832 bytes | 6.8 KB | 1,270 |
+| haze: fire used twice, once blurred | 1,040 bytes | 18.6 KB | 3,163 |
+| halftone: spots over dithering, turning | 616 bytes | 2.5 KB | 771 |
+| tree: fire over comets over ripples | 1,652 bytes | 24.4 KB | 3,566 |
 
 - **Ready-compiled blocks** (`board/compiled-blocks.c`): the fire canvas takes 1,091 in the player and 318 as compiled C.
   The comets canvas takes 681 and 106.

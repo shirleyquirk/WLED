@@ -11,7 +11,7 @@ import Table
 
 data Where = S Int | V Int deriving Eq        -- the same for every light, or one for each
 
-data Step = Step Int Where [Where] | PlayStep Where Where Int [Where] | LookStep Where [Where] Int Int
+data Step = Step Int Where [Where] | PlayStep Where Where Int [Where] | LookStep Where [Where] Int Int Bool
 
 -- A show is a list of passes, each its own program. All but the last fill a canvas, in an order
 -- where a canvas is ready before anything else looks at it. The last colours the real lights.
@@ -27,13 +27,15 @@ passes layer = reverse (Pass Nothing top [] : snd (foldl visit ([], []) (memorie
     memories ss = [ m | s <- reach ss, Look _ m <- [op s] ]
     visit (seen, done) m
       | name m `elem` seen = (seen, done)
-      | otherwise = let cells = map (clamp 0 1) (checked m)
+      | otherwise = let cells = tidy (checked m)
                         (seen', done') = foldl visit (name m : seen, done) (memories cells)
                     in (seen', Pass (Just (grid m)) cells (name m) : done')
+    tidy cs = map (clamp 0 1) (take 4 cs) ++ drop 4 cs
     -- A canvas or a single value has no light asking, so nothing in it may depend on one.
     checked m
       | grid m == Cells 1, or [ True | s <- reach (cell m), Here _ <- [op s] ] = error "a single value can't depend on the place: use everyLight"
       | grid m /= Lights, or [ True | s <- reach (cell m), Look _ k <- [op s], grid k == Lights ] = error "a canvas can't look at what the lights remember"
+      | Diffused _ <- grid m = cell m
       | otherwise = take 4 (cell m ++ repeat 0)
 
 compile :: Layer -> Show'
@@ -45,7 +47,7 @@ showBytes :: Show' -> [Int]
 showBytes (Show' ps) = [83, length ps, 0, 0] ++ concat
   [ [length b `mod` 256, length b `div` 256] ++ kind n ++ b
   | (n, p) <- ps, let b = pad (bytes p) ]
-  where kind g = case g of { Nothing -> [0, 0]; Just (Cells n) -> [n, 0]; Just Lights -> [0, 1] }
+  where kind g = case g of { Nothing -> [0, 0]; Just (Cells n) -> [n, 0]; Just Lights -> [0, 1]; Just (Diffused n) -> [n, 2] }
         pad b = b ++ replicate ((-length b) `mod` 4) 0
 
 data Program = Program
@@ -94,8 +96,12 @@ program canvases wanted = Program
                | otherwise -> error "an envelope has to be the same for every light"
       Phase | look varies (head (args s)) -> error "a phase needs the same speed for every light: use delay"
             | otherwise -> Step 0 d (as ++ [S (index s ps)])
-      Look i m -> LookStep d as i (length (takeWhile (/= name m) canvases))
+      Look i m | any (look varies) (drop 2 (args s)) -> error "spots need one size for every light"
+               | otherwise -> LookStep d as i (length (takeWhile (/= name m) canvases)) (first m s)
       o -> Step (code o) d as
+
+    -- The player works out all four parts of a spot at once, on the first that's asked for.
+    first m s = take 1 [ ident k | k <- lights, Look _ m' <- [op k], name m' == name m, map ident (args k) == map ident (args s) ] == [ident s]
 
     -- Reuse a slot once nothing later needs it.
     work = filter (not . isPlace) lights
@@ -154,16 +160,18 @@ bytes p
       ++ concat [ concatMap float [v, lo, hi] | (_, v, lo, hi) <- knobs p ]
       ++ concat [ float (fromInteger n) ++ short (length es) ++ [0, 0]
                   ++ concat [ concatMap float [a, b, v] | (a, b, v) <- es ] | (n, es) <- tables p ]
-      ++ pf ++ pl ++ take 4 (map place (out p) ++ [0])
-  where pf = concatMap enc (perFrame p)
+      ++ pf ++ pl ++ take 4 (places ++ [0]) ++ (case drop 4 places of { [n] | n < 224 -> [n, 0, 0, 0]; [_] -> error "the shades must be the same all over"; _ -> [] })
+  where places = map place (out p)
+        pf = concatMap enc (perFrame p)
         pl = concatMap enc (perLight p)
         short n = [n `mod` 256, n `div` 256]
         place (S i) = i
         place (V i) = 224 + i
         enc (Step o d as) = take 4 (o : place d : map place as ++ [0])
-        enc (LookStep d [u, v] i n) = [13, place d, place u, place v, n, i, 0, 0]
-        enc (LookStep d [] i n) = [13, place d, 224, 224, n, i, 0, 0]
-        enc (LookStep _ _ _ _) = error "a canvas is flat"
+        enc (LookStep d [u, v, r, s, w] i n new) = [15, place d, place u, place v, n, i, place r, place s, place w, if new then 1 else 0, 0, 0]
+        enc (LookStep d [u, v] i n _) = [13, place d, place u, place v, n, i, 0, 0]
+        enc (LookStep d [] i n _) = [13, place d, 224, 224, n, i, 0, 0]
+        enc (LookStep _ _ _ _ _) = error "a canvas is flat"
         enc (PlayStep d t n es) = [12, place d, place t, n] ++ map place es
 
 float :: Double -> [Int]

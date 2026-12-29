@@ -28,6 +28,7 @@ frames layer dt times places = go [ (called p, empty) | p <- ps ] (map (const em
         fill cs (p, ph) = [ if n == called p then (n, new) else (n, c) | (n, c) <- cs ]
           where new = case size p of
                   Just (Cells n) -> rowsOf n n (\i j -> cellAt (-1) (centre n i, centre n j, 0))
+                  Just (Diffused n) -> diffused n (rowsOf n n (\i j -> cellAt (-1) (centre n i, centre n j, 0)))
                   _              -> rowsOf (length places) 1 (\i _ -> cellAt i (places !! i))
                 rowsOf w h f = foldl (\rows j -> put j (foldl (\row i -> put i (f i j) row) empty [0 .. w - 1]) rows) empty [0 .. h - 1 :: Int]
                 cellAt nth at = let tab = values p ph cs t nth at in map (get tab) (outputs p)
@@ -41,9 +42,48 @@ frames layer dt times places = go [ (called p, empty) | p <- ps ] (map (const em
       Play _ p -> played p as
       Noise -> noisy (head as) (last as)
       Look i m -> let kept = maybe empty id (lookup (name m) cs) in case grid m of
-        Cells n -> blend i n kept as
+        Cells n    -> around i n kept as
+        Diffused n -> around i n kept as
         Lights  -> maybe 0 (!! i) (find 0 kept >>= find nth)
       o -> maybe (error "not a sum") id (arith o as)
+
+around :: Int -> Int -> Canvas -> [Double] -> Double
+around i n canvas as = case as of
+  [u, v, size, softness, swell] -> spotted i n canvas (u, v) (max 0.1 (min 2.5 size)) (clip softness) (clip swell)
+  _ -> blend i n canvas as
+
+clip :: Double -> Double
+clip = max 0 . min 1
+
+-- Row by row: what a cell couldn't show goes to the next one and the three below. Steps are even to the eye.
+diffused :: Int -> Canvas -> Canvas
+diffused n canvas = foldl (\t (j, row) -> put j (foldl (\r (i, c) -> put i c r) empty (zip [0 ..] row)) t) empty (zip [0 ..] (rows 0 (replicate (n + 2) [0, 0, 0])))
+  where
+    rows j owed | j == n = []
+                | otherwise = let (row, below) = across' j 0 [0, 0, 0] owed (replicate (n + 2) [0, 0, 0]) in row : rows (j + 1) below
+    across' j i right owed below
+      | i == n = ([], below)
+      | otherwise = let cs = maybe [] id (find j canvas >>= find i)
+                        steps = max 1 (min 255 (cs !! 4 - 1))
+                        want = [ sqrt (clip c) + r + o | (c, r, o) <- zip3 cs right (owed !! (i + 1)) ]
+                        got = [ clip (fromIntegral (floor (w * steps + 0.5) :: Int) / steps) | w <- want ]
+                        off k = [ k / 16 * (w - g) | (w, g) <- zip want got ]
+                        below' = [ if k == i then zipWith (+) b (off 3) else if k == i + 1 then zipWith (+) b (off 5) else if k == i + 2 then zipWith (+) b (off 1) else b | (k, b) <- zip [0 ..] below ]
+                        (rest, final) = across' j (i + 1) (off 7) owed below'
+                    in ((map (\g -> g * g) got ++ [cs !! 3]) : rest, final)
+
+-- The spots over a place. Where several overlap they're averaged, so a big size blurs and doesn't burn.
+spotted :: Int -> Int -> Canvas -> (Double, Double) -> Double -> Double -> Double -> Double
+spotted part' n canvas (u, v) size softness swell
+  | part' == 3 = min 1 total
+  | total == 0 = 0
+  | otherwise = sum [ w * c !! part' | (w, c) <- near ] / total
+  where
+    total = sum (map fst near)
+    [x, y] = [ (p + 1) / 2 * fromIntegral n - 0.5 | p <- [u, v] ]
+    near = [ (w * c !! 3, c) | j <- [0 .. n - 1], i <- [0 .. n - 1], let far = sqrt ((fromIntegral i - x) ^ (2 :: Int) + (fromIntegral j - y) ^ (2 :: Int)), far < size
+                             , Just c <- [find j canvas >>= find i], let mine = size * (1 + swell * (sqrt (maximum (take 3 c) * c !! 3) - 1)), far < mine
+                             , let w = min 1 ((mine - far) / (mine * (1.02 - max 0.02 (1 - softness)))) ]
 
 -- Between four cells, a mix of them. Off the edge, nothing.
 blend :: Int -> Int -> Canvas -> [Double] -> Double

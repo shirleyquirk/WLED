@@ -16,12 +16,13 @@ data Op
   | Add | Sub | Mul | Div | Min | Max | Above | Sine | Root | Abs | Floor
   | Noise                                     -- smooth and random, 0 to 1, over a plane
   | Play Int (Pattern Double)                 -- time, attack, decay, sustain, release
-  | Look Int Memory                           -- one of up to four values in a memory; on a canvas, at two places
+  | Look Int Memory                           -- one of up to four values in a memory; on a canvas, at two places, or five for spots: places, size, soft, swell
 
 -- Values kept from one tick to the next: where they are, and how to work out each one. That may
 -- look at any memory, including its own last tick.
 data Memory = Memory { name :: [Int], grid :: Grid, cell :: [Signal] }
-data Grid = Cells Int | Lights deriving Eq    -- a square canvas this many across, or one for every light
+data Grid = Cells Int | Lights | Diffused Int deriving Eq    -- a square canvas this many across, one for every light,
+                                              -- or a canvas in fewer shades, where the fifth cell says how many
 
 data Signal = Signal { ident :: Int, op :: Op, args :: [Signal] }
 
@@ -76,7 +77,7 @@ same m = unsafePerformIO $ do
         Look i k | name k == name m -> node (Look i k { name = [-1] }) new
         _ -> rebuild s new
       ids = map ident (rewrite itself (cell m))
-      key' = (case grid m of { Cells n -> n; Lights -> 0 }, ids)
+      key' = (case grid m of { Cells n -> n; Lights -> 0; Diffused n -> -n }, ids)
   known' <- sum ids `seq` readIORef memories
   case lookup key' known' of
     Just m' -> return m'
