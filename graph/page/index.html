@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Light patch editor</title>
+<meta name="claude:search" content="A live-coding editor for light patches on a tree of 812 LEDs. Type a patch in a small Haskell language and the tree changes about two seconds later, with a slider for every knob and mistakes marked on their line. Comes with eleven example patches. A dark page with a round field of glowing dots beside the code, like Hydra or a shader playground.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&family=JetBrains+Mono&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#190b1f;--deep:#0d0511;--line:#46304d;--ink:#f8eef3;--soft:#c3adc8;--hot:#ff6f52;--row:22px}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+main{display:grid;max-width:1320px;margin:auto}
+h1{font-size:22px;font-weight:800;line-height:1.1;margin:0;flex:1}
+header,.keys,#say{display:flex;gap:8px;align-items:center;padding:10px 16px}
+#see{position:sticky;top:0;z-index:2;background:var(--deep);display:grid;justify-items:center}
+#tree{display:block;width:min(100%,42dvh);aspect-ratio:1;touch-action:manipulation}
+#see div{position:absolute;inset:auto 10px 10px;display:flex;justify-content:space-between;pointer-events:none}#see button{pointer-events:auto}
+button,select{font:600 16px Figtree,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 12px}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+#say{min-height:48px;font-size:15px;color:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere}
+#say.wrong{color:var(--ink);background:#5c1a2a}
+#knobs{padding:0 16px}
+#knobs label{display:grid;grid-template-columns:6em 1fr 3.5em;gap:12px;align-items:center;min-height:44px}
+#knobs output{text-align:right;font-variant-numeric:tabular-nums;color:var(--soft)}
+input[type=range]{width:100%;height:44px;accent-color:var(--hot);margin:0}
+.keys{overflow-x:auto;padding-block:6px}
+.keys button{flex:none;min-width:44px;font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-ligatures:none;font-weight:400}
+#code{overflow-x:auto;background:var(--deep);border-block:1px solid var(--line);position:relative;display:grid;grid-template-columns:44px 1fr;font:16px/var(--row) "JetBrains Mono",ui-monospace,monospace;font-variant-ligatures:none;padding-block:10px}
+#lines{position:sticky;left:0;z-index:1;background:var(--deep);color:#8f7796;text-align:right;padding-right:10px;white-space:pre;user-select:none;-webkit-user-select:none}
+#lines b{color:#fff;background:#a3283f;display:block;margin-right:-10px;padding-right:10px;font-weight:400}
+#text{font:inherit;color:inherit;background:none;border:0;outline:0;resize:none;padding:0 16px 0 0;margin:0;white-space:pre;overflow:hidden;display:block;width:100%;tab-size:2}
+#mark{position:absolute;left:44px;right:0;height:var(--row);background:#a3283f55;pointer-events:none}
+footer{padding:16px;color:var(--soft);font-size:14px}
+a{color:var(--ink)}
+@media(max-width:899px){body.typing #tree{width:min(100%,22dvh)}}
+@media(min-width:900px){
+ main{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+ #see{grid-column:2;grid-row:1/span 9;height:100vh}
+ #see #tree{width:min(100%,100vh);align-self:center}
+}
+</style></head><body>
+<main>
+<section id="see"><canvas id="tree" role="img" aria-label="The tree's lights, playing the patch"></canvas>
+<div><button id="side" type="button">Side</button><button id="pause" type="button">Pause</button></div></section>
+<header><h1>Light patch editor</h1><select id="which" aria-label="Example patch"></select><button id="again" type="button">Undo all</button></header>
+<div id="say" role="status">Loading the compiler…</div>
+<div id="knobs"></div>
+<div class="keys" id="keys" aria-label="Symbols to type"></div>
+<div id="code"><div id="lines" aria-hidden="true"></div><textarea id="text" aria-label="Patch" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off"></textarea><div id="mark" hidden></div></div>
+<footer>The tree plays the first <code>Patch Lights</code> in the text. Edits are kept in this browser. Compiled here by <a href="https://github.com/augustss/MicroHs">MicroHs</a>, © Lennart Augustsson, Apache License 2.0. The player is the one written for the board.</footer>
+</main>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+{
+const $ = id => document.getElementById(id), data = JSON.parse($('data').textContent);
+$('data').remove();
+const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+const store = { get(k) { try { return localStorage.getItem('patch:' + k); } catch { return null; } },
+  set(k, v) { try { v === null ? localStorage.removeItem('patch:' + k) : localStorage.setItem('patch:' + k, v); } catch { } } };
+
+// --- the player ---------------------------------------------------------------------------
+const player = new WebAssembly.Module(bytes(data.player)), lights = data.lights;
+let playing = null, kept = {};                   // where each knob was left, by name
+function load(patch) {
+  const p = new WebAssembly.Instance(player, {}).exports;
+  p.NimMain();
+  const at = p.inputAt(), text = a => { const m = new Uint8Array(p.memory.buffer); let e = a; while (m[e]) e++; return new TextDecoder().decode(m.slice(a, e)); };
+  new Float32Array(p.memory.buffer, at, 2 * lights.length).set([...lights.map(l => l[0]), ...lights.map(l => l[1])]);
+  p.setPlaces(lights.length);
+  if (patch.length > 65536) return 'the patch is too long to send';
+  new Uint8Array(p.memory.buffer, at, patch.length).set(patch);
+  if (!p.loadPatch(patch.length, 8e6)) return text(p.refusedWhy());
+  const part = (k, which) => +p.knobPart(k, which).toPrecision(6);      // 0.3, not 0.30000001192092896
+  playing = { p, knobs: Array.from({ length: p.knobCount() }, (_, k) => ({ name: text(p.knobName(k)), start: part(k, 0), low: part(k, 1), high: part(k, 2) })) };
+  $('knobs').replaceChildren(...playing.knobs.map((k, i) => {
+    const row = document.createElement('label'), name = document.createElement('span'), s = document.createElement('input'), out = document.createElement('output');
+    const turn = v => { p.turnKnob(i, v); out.textContent = v.toFixed(k.high - k.low < 10 ? 2 : 1); };
+    name.textContent = k.name; s.type = 'range'; s.id = 'knob-' + i; s.min = k.low; s.max = k.high; s.step = (k.high - k.low) / 500 || 1;
+    s.value = kept[k.name] ?? k.start; turn(+s.value);
+    s.oninput = () => { kept[k.name] = +s.value; turn(+s.value); };
+    row.append(name, s, out);
+    return row;
+  }));
+  return '';
+}
+
+// --- the tree -----------------------------------------------------------------------------
+const canvas = $('tree'), draw = canvas.getContext('2d');
+let side = false, paused = matchMedia('(prefers-reduced-motion: reduce)').matches, clock = 0, last = 0;
+const curve = Uint8Array.from({ length: 1025 }, (_, i) => 255 * (i / 1024) ** (1 / 2.2) + 0.5);
+const shown = v => curve[v > 0 ? (v < 1 ? v * 1024 | 0 : 1024) : 0];
+const order = lights.map((_, i) => i).sort((a, b) => lights[b][1] - lights[a][1]);   // the nearest last, from the side
+new ResizeObserver(() => { const n = Math.round(canvas.clientWidth * Math.min(2, devicePixelRatio)); if (n && n !== canvas.width) canvas.width = canvas.height = n; }).observe(canvas);
+function paint(now) {
+  requestAnimationFrame(paint);
+  if (!paused) clock += Math.min(100, now - last);
+  last = now;
+  if (!playing) return;
+  const c = new Float32Array(playing.p.memory.buffer, playing.p.showFrame(clock), 4 * lights.length), n = canvas.width, r = n / 150;
+  draw.globalCompositeOperation = 'source-over';
+  draw.fillStyle = '#0d0511';
+  draw.fillRect(0, 0, n, n);
+  draw.globalCompositeOperation = 'lighter';
+  const dot = (i, size, alpha) => {
+    const [x, y, high] = lights[i];
+    draw.fillStyle = `rgba(${shown(c[4 * i])},${shown(c[4 * i + 1])},${shown(c[4 * i + 2])},${alpha})`;
+    draw.beginPath();
+    draw.arc(side ? n * (0.5 + x * 0.36) : n * (x + 1) / 2, side ? n * (0.95 - high * 0.9) : n * (1 - y) / 2, size, 0, 7);
+    draw.fill();
+  };
+  for (let i = 0; i < lights.length; i++) dot(i, 2.6 * r, 0.1);
+  draw.globalCompositeOperation = 'source-over';               // so that lights close together keep their own colours
+  for (const i of order) dot(i, r, 1);
+}
+const label = () => { $('pause').textContent = paused ? 'Play' : 'Pause'; $('side').textContent = side ? 'Above' : 'Side'; };
+$('pause').onclick = () => { paused = !paused; label(); };
+$('side').onclick = () => { side = !side; label(); };
+label();
+requestAnimationFrame(paint);
+
+// --- the compiler -------------------------------------------------------------------------
+const files = Object.fromEntries(Object.entries(data.package).map(([name, b64]) => ['package/' + name, bytes(b64)]));
+files['Main.hs'] = data.main;
+const compiler = WebAssembly.compile(bytes(data.compiler));
+const script = URL.createObjectURL(new Blob([data.worker], { type: 'text/javascript' }));
+const HEAD = '{-# LANGUAGE OverloadedRecordDot #-}\nmodule Mine (patchToSend) where\nimport Prelude hiding (tail)\nimport Patch\n', ABOVE = 4;
+let worker = null, spare = new Worker(script), waiting = 0, stopping = 0;
+
+function mistake(said) {
+  // The line, if it's in the patch, and what's wrong, without the compiler's picture of the line.
+  const text = said.replace(/^.*cannot find config file.*\n?/gm, '');
+  const at = text.match(/Mine\.hs"?[:,](\d+):(\d+)/), found = text.match(/error: ?(?:"\.\/Mine\.hs",\d+:\d+: ?)?([^]*)/);
+  let why = (found ? found[1] : text).split('\n').filter(l => !/^\s*\d*\s*\|/.test(l)).map(l => l.trim()).filter(Boolean).slice(0, 4).join('\n');
+  if (/^syntax/.test(why)) why = "This doesn't read as Haskell" + (why.match(/found:\s+(.*)/) ? `, from “${why.match(/found:\s+(.*)/)[1]}”` : '') + '. The mistake may be on the line before.';
+  const input = why.match(/SetField "(\w+)"/)?.[1] ?? why.match(/No match in record update: (\w+)/)?.[1];
+  if (input) why = `“${input}” isn't an input of this node.`;
+  return { line: at ? at[1] - ABOVE : 0, why: why || 'the compiler stopped without saying why' };
+}
+function say(text, line = 0, wrong = false) {
+  $('say').textContent = text;
+  $('say').className = wrong ? 'wrong' : '';
+  number(line);
+}
+async function compile() {
+  const text = $('text').value.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[–—]/g, '--').replace(/\u00a0/g, ' ');
+  const name = text.match(/^(\w+)\s*::\s*Patch\s+Lights\b/m)?.[1];
+  worker?.terminate();
+  clearTimeout(stopping);
+  if (!name) { worker = null; return say('Start a patch with a line such as “mine :: Patch Lights”.', 0, true); }
+  const mine = worker = spare ?? new Worker(script), began = performance.now();
+  spare = null;
+  $('say').textContent = $('say').className ? $('say').textContent : 'Compiling…';
+  const done = (patch, said) => {
+    if (worker !== mine) return;
+    clearTimeout(stopping);
+    mine.terminate();
+    worker = null;
+    spare = new Worker(script);
+    if (!patch) { const m = mistake(said); return say((m.line > 0 ? `Line ${m.line}: ` : '') + m.why, m.line, true); }
+    const why = load(patch);
+    if (why) return say('The player refused this: ' + why, 0, true);
+    say(`Playing ${name}. ${patch.length} bytes to send, ${Math.round(playing.p.bytesHeld() / 1024)} KB on a board. Compiled in ${((performance.now() - began) / 1000).toFixed(1)} s.`);
+  };
+  mine.onmessage = e => done(e.data.patch, e.data.said);
+  mine.onerror = e => done(null, 'error: ' + (e.message || 'the compiler would not start'));
+  const ready = await compiler;
+  if (worker !== mine) return;
+  mine.postMessage({ compiler: ready, files: { ...files, 'Mine.hs': `${HEAD}${text}\n\npatchToSend :: Patch Lights\npatchToSend = ${name}\n` } });
+  stopping = setTimeout(() => done(null, 'error: this took more than 30 seconds, so it was stopped. Does something call itself for ever?'), 30000);
+}
+
+// --- the text -----------------------------------------------------------------------------
+const text = $('text');
+function number(wrong = 0) {
+  const n = text.value.split('\n').length;
+  $('lines').innerHTML = Array.from({ length: n }, (_, i) => i + 1 === wrong ? `<b>${i + 1}</b>` : i + 1 + '\n').join('');
+  text.rows = n;
+  text.style.width = Math.max(...text.value.split('\n').map(l => l.length)) + 3 + 'ch';
+  text.style.minWidth = '100%';
+  $('mark').hidden = !wrong;
+  $('mark').style.top = `calc(10px + ${wrong - 1} * var(--row))`;
+}
+function edited() {
+  number();
+  store.set($('which').value, text.value === data.examples[$('which').value] ? null : text.value);
+  clearTimeout(waiting);
+  waiting = setTimeout(compile, 500);
+}
+function open(name) {
+  $('which').value = name;
+  store.set('open', name);
+  text.value = store.get(name) ?? data.examples[name];
+  kept = {};
+  number();
+  clearTimeout(waiting);
+  compile();
+}
+function type(what) { text.focus(); text.setRangeText(what, text.selectionStart, text.selectionEnd, 'end'); edited(); }
+text.oninput = edited;
+text.onkeydown = e => {
+  if (e.key === 'Enter' && !e.isComposing) {                   // keep to the line above, and go in after `do`
+    e.preventDefault();
+    const line = text.value.slice(0, text.selectionStart).split('\n').pop();
+    type('\n' + line.match(/^ */)[0] + (/\b(do|where)\s*$/.test(line) ? '  ' : ''));
+  }
+};
+text.onfocus = () => document.body.classList.add('typing');
+text.onblur = () => document.body.classList.remove('typing');
+$('keys').append(...['<-', '=', '{', '}', '(', ')', '.', '*', '+', '/', '->', '\\', '::', '`', '"', '[', ']'].map(k => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = k;
+  b.onpointerdown = e => e.preventDefault();                   // the keyboard stays up
+  b.onclick = () => type(k === '<-' || k === '->' || k === '::' ? k + ' ' : k);
+  return b;
+}));
+$('which').append(...Object.keys(data.examples).map(n => new Option(n, n)));
+$('which').onchange = () => open($('which').value);
+$('again').onclick = () => { store.set($('which').value, null); open($('which').value); };
+const first = store.get('open');
+open(first in data.examples ? first : 'spots');
+}
+</script></body></html>

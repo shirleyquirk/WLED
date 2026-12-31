@@ -237,7 +237,8 @@ decode = do
     low <- real
     high <- real
     unless (low <= start' && start' <= high) (stop "a knob starts outside its range")
-    either (const (stop "a knob's name isn't UTF-8")) (\t -> pure KnobInfo { name = Text.unpack t, start = start', low = low, high = high }) (Text.decodeUtf8' name)
+    unless (Bytes.isValidUtf8 name) (stop "a knob's name isn't UTF-8")
+    pure KnobInfo { name = Text.unpack (Text.decodeUtf8 name), start = start', low = low, high = high }
   palettes <- counted 32 (counted 32 ((,,) <$> real <*> real <*> real))
   when (any ((< 2) . length) palettes) (stop "a palette needs two colours")
   count <- wholeUpTo 4096

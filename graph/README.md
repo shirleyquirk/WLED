@@ -21,6 +21,7 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `player.nim` | Plays those bytes, on a board or a computer |
 | `playertest.nim` | Checks the player against `Meaning.hs` and `Format.hs`: `make player`, with Nim 2 or later |
 | `playerbench.nim` | Plays every patch on an emulated ESP32 and counts the cost: `animation/bench/run.sh graph/playerbench.nim`, after `make player` and `animation/bench/get-tools.sh` |
+| `page/` | The patch editor, for a browser: see below |
 | `Draw.hs`, `draw.py` | Turn patches into pictures |
 | `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 | `dots.nim` | One layer of dots, several ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
@@ -37,6 +38,26 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 - **A shape needn't become pixels.** `draw` makes it a grid. `look` works it out just where the lights are.
 - **A mapping is the point each light looks at:** two numbers for each light.
 - **`loop` is the only way round in a circle,** and it goes through a memory that holds the last tick.
+
+## The patch editor
+
+`page/build.py` makes `page/build/index.html`: one 3.5 MB file with the text, a slider for each knob, and the tree.
+
+    page/get-microhs.sh          # once
+    python3 page/build.py
+    make player                  # makes what the test compares with
+    node page/test.js
+
+- **The text is compiled in the page,** by MicroHs 0.18.6. All 12 patches in `Guide.hs` give the same bytes as with GHC. An edit
+  takes about 2 seconds in Chromium on a computer. The language is compiled beforehand; only the patch is compiled there.
+- **The lights come from `player.nim`,** the code for the board, built for WebAssembly. `page/libc` has the few C functions
+  it needs.
+- **`page/lib` stands in for `containers` and `mtl`,** which MicroHs doesn't come with. It has only what we use.
+- **A `HasField` instance is written differently for MicroHs:** `getField` takes the field's name first. `build.py` rewrites ours.
+  One typed into the page needs `getField _ (…)`.
+- MicroHs's web version is the ready-built one in its repository. It isn't rebuilt here, as that needs Emscripten.
+
+It hasn't been opened on a phone, or in Safari.
 
 ## On an emulated ESP32
 
@@ -138,4 +159,4 @@ order and the rest have defaults. A dot reads part of a value: `picture.colour`.
 
 ## Not here
 
-Hits, a page to move the knobs, and a real board. `Meaning.hs` tries every stamp that doesn't sit on a grid; the player doesn't.
+Hits, sending a patch or a knob's place from the page to a board, and a real board. `Meaning.hs` tries every stamp that doesn't sit on a grid; the player doesn't.
