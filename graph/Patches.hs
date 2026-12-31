@@ -44,3 +44,17 @@ dots n = do
   where
     spread = knob "spread" 1 (0.5, 5)
     part a = 0.5 + 0.5 * wave (time / 5 + a)
+
+-- | Not a circle: a flower for each cell, from a blurred picture. Neither function can look further than it says.
+flowers :: Patch Lights
+flowers = do
+  canvas  <- cells 12 12
+  let Point x y = position canvas
+  picture <- fill canvas (Colour (0.5 + 0.5 * wave (x + time / 5)) (0.5 + 0.5 * wave (y - time / 7)) 0.4 1)
+  soft    <- nearby 1 picture average
+  petals  <- stamp OnTop (position soft) (0.25 * bright soft) $ \p@(Point u v) ->
+               colour soft `fading` clamp 0 1 (4 * (0.6 + 0.4 * wave (2 * u * v) - away p))
+  lights  <- place
+  look lights petals
+  where average cs = Colour (mean red cs) (mean green cs) (mean blue cs) 1
+        mean part cs = sum (map part cs) / fromIntegral (length cs)

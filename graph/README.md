@@ -12,7 +12,8 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `Patches.hs` | **Start here.** The two patches |
 | `Graph.hs` | The wires, the nodes, and what they mean |
 | `Draw.hs`, `draw.py` | Turn them into pictures |
-| `dots.nim` | One layer of dots, five ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
+| `dots.nim` | One layer of dots, several ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
+| `lanes.c` | Whether four lights at a time is quicker than one. The command is at the top of the file |
 | `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 
 ## The idea
@@ -27,18 +28,29 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 - **A mapping is the point each light looks at:** two numbers for each light.
 - **`loop` is the only way round in a circle,** and it goes through a memory that holds the last tick.
 
+## Written so that it can be fast
+
+A node never hands your code the whole picture unless you ask for it. What it hands over is all your code can use, so the
+compiler knows how far it looks without having to read it.
+
+| Node | What your function gets | So the compiler knows |
+|---|---|---|
+| `fill` | One cell | It needs that cell only |
+| `nearby 1` | That cell and the ones round it | How many cells away |
+| `stamp` | A place inside the shape, 0 in the middle and 1 at the edge | Nothing shows beyond the size you gave |
+| `diffuse`, `loop` | The whole grid | It has to be worked out and kept |
+
+`flowers` in `Patches.hs` uses the middle two with functions of its own.
+
 ## Only what the lights need
 
-`look` works backwards. For each light it finds the few circles that could reach it, and never draws a canvas. That needs
-three things from `circle`, and nothing else from whoever writes the patch:
+`look` works backwards. For each light it finds the few stamps that could reach it, and never draws a canvas. A middle that
+comes from `position` is on the grid, so the nearby ones follow from the light's place. Every sum knows its lowest and
+highest answer as well as its exact one, so the biggest stamp is known from the formula for the size. With knobs anywhere in
+their range, that gives the worst case before a patch runs.
 
-- **Where circles sit.** Centres that come from `position` are on the grid, so the nearby ones follow from the light's place.
-- **How far one can reach.** Every sum knows its lowest and highest answer as well as its exact one, so the widest circle is
-  known from the formula for the radius. With knobs anywhere in their range, that gives the worst case before a patch runs.
-- **What overlap means.** `Brightest` or `OnTop`. Nearby circles are visited in the order they'd be drawn, so `OnTop` is right too.
-
-Without the first two it tries every circle: right, but slow. `make check` compares both ways exactly, on 812 lights.
-A spread of 1 is a circle that just touches the next, for a cell at full brightness.
+Without those two it tries every stamp: right, but slow. `make check` compares both ways exactly, on 812 lights. A spread
+of 1 is a circle that just touches the next, for a cell at full brightness.
 
 | Cells | Spread | Circles tried, all | Only near | A light | Cells asked for |
 |---|---|---|---|---|---|
@@ -52,26 +64,43 @@ A spread of 1 is a circle that just touches the next, for a cell at full brightn
 ## On an emulated ESP32
 
 Thousands of instructions a frame for 812 lights, everything included: the picture, the circles, and the blending. Nim's
-checks are off; with them on, the cheapest way takes 9 to 11% more. At 25 frames a second one core has roughly 3,800, if an instruction takes 2.5 cycles, which is a guess.
+checks are off. At 25 frames a second one core has roughly 3,800, if an instruction takes 2.5 cycles, which is a guess.
 
-| 12 x 12 circles | Spread 1 | 2 | 3 | 5 |
+**12 x 12 circles, opaque, later ones on top**
+
+| Way | Spread 1 | 2 | 3 | 5 | One huge | All huge |
+|---|---|---|---|---|---|---|
+| Try every circle | 2,135 | 2,296 | 2,551 | 3,328 | 2,211 | 12,644 |
+| Draw on a 48 x 48 canvas, then read | 479 | 1,166 | 2,163 | 5,020 |  |  |
+| Each light looks nearby | 242 | 480 | 842 | 1,910 | 3,689 | 13,205 |
+| The same, top circle first, stopping when nothing below shows | 224 | 319 | 372 | 513 | 2,160 | 482 |
+| Each circle finds its lights | 213 | 418 | 740 | 1,698 | 298 | 12,361 |
+| The same, top circle first, stopping when nothing below shows | 202 | 272 | 334 | 495 | 228 | 569 |
+
+**48 x 48 circles**
+
+| Way | Spread 1 | 2 | 3 | 5 |
 |---|---|---|---|---|
-| Try every circle | 3,788 | 3,934 | 4,170 | 4,889 |
-| Draw on a 48 x 48 canvas, then read | 476 | 1,162 | 2,159 | 5,015 |
-| Only near, work out a circle at every visit | 351 | 1,059 | 2,196 | 5,606 |
-| Only near, work out every circle first | 239 | 475 | 847 | 1,942 |
-| Only near, work out a circle when first asked, and keep it | 229 | 477 | 857 | 1,978 |
+| Each light looks nearby | 333 | 678 | 1,124 | 2,374 |
+| The same, top circle first, stopping when nothing below shows | 316 | 473 | 567 | 821 |
+| Each circle finds its lights | 1,030 | 1,404 | 1,663 | 2,810 |
+| The same, top circle first, stopping when nothing below shows | 1,130 | 1,346 | 1,335 | 1,618 |
 
-| 48 x 48 circles | Spread 1 | 2 | 3 | 5 |
-|---|---|---|---|---|
-| Only near, work out a circle at every visit | 350 | 1,066 | 2,241 | 5,990 |
-| Only near, work out every circle first | 722 | 962 | 1,343 | 2,537 |
-| Only near, work out a circle when first asked, and keep it | 317 | 669 | 1,130 | 2,436 |
+Every way but the canvas gives the same colours, to within half a step of 255. The canvas is coarser. "Looks nearby" works
+out a circle when first asked, and keeps it.
 
-Every way but the canvas gives every light exactly the same colour. The canvas is coarser, so it differs.
+- **Start from whichever there are fewer of.** With 144 circles and 812 lights, circles should look for lights. With 2,304
+  circles, lights should look for circles.
+- **Circles that look for their lights need no limits.** Each uses its own size, and may sit anywhere. The lights are put in
+  boxes once a frame, after the mapping has moved them.
+- **Stopping early is what tames overlap,** but only for opaque circles. If they're see-through or add up, everything
+  shows, and huge ones cost as much as trying them all.
 
-**Work it out when first asked, and keep it** is the cheapest or within 2% of it every time. So the compiler doesn't have to
-choose. It needs room for every cell, and a mark for each to say it's known: 16 bytes and 1 byte here.
+## Several at a time
+
+Overlaps have to be laid in order, so circles can't share a vector. Lights can: one circle on several lights at once. Circles
+that look for their lights already work that way, on runs of about 9 to 23 lights. On a PC, four at a time takes 1.27 ns a
+light against 2.73 for runs of 8, and 1.01 against 2.43 for runs of 16 (`lanes.c`).
 
 ## Not here
 

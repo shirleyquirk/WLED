@@ -12,16 +12,16 @@ main = do
   places <- map (pair . map read . words) . lines <$> readFile "build/lights.txt"
   putStrLn "cells     spread  tried by all  only near  a light  cells asked for"
   same <- mapM (row places) [ (n, spread) | n <- [12, 48], spread <- [1, 2, 3, 5] ]
-  spotsSame <- pure (lit TryAll places spots Map.empty == lit OnlyNear places spots Map.empty)
+  let others = [ lit TryAll places p Map.empty == lit OnlyNear places p Map.empty | p <- [spots, flowers] ]
   putStrLn ("widest a circle can get in spots: " ++ show (map snd (worst (snd (build spots)))))
-  unless (and same && spotsSame) (putStrLn "NOT THE SAME" >> exitFailure)
+  unless (and same && and others) (putStrLn "NOT THE SAME" >> exitFailure)
   putStrLn "every light the same, both ways"
   where pair xs = case xs of { [x, y] -> (x, y); _ -> error "two numbers a light" }
 
 row :: [(Double, Double)] -> (Int, Double) -> IO Bool
 row places (n, spread) = do
   let knobs = Map.singleton "spread" spread
-      tally how = head [ work places v | v@Circles {} <- Map.elems (last (ticks how places (dots n) knobs)) ]
+      tally how = head [ work places v | v@Stamps {} <- Map.elems (last (ticks how places (dots n) knobs)) ]
       near = tally OnlyNear
   putStrLn (concat (zipWith pad [10, 8, 14, 11, 9, 0]
     [ show n ++ " x " ++ show n, show spread, show (circlesTried (tally TryAll)), show (circlesTried near)
