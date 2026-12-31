@@ -1,4 +1,4 @@
-# Needs ghc with containers and mtl, and Python with Pillow. Makes build/spots.gif and build/ball.gif.
+# Needs ghc with containers, mtl, bytestring and text, and Python with Pillow. Makes build/spots.gif and build/ball.gif.
 GHC = ghc -O -Wall -Wno-name-shadowing -Wno-incomplete-record-updates
 
 pictures:
@@ -16,6 +16,11 @@ check: build/lights.txt
 	$(GHC) -outputdir build/count.o -o build/count Count.hs
 	./build/count
 
+# What a board would be sent: checks it on every patch, or lists one with `make sent of=spots`.
+sent: build/lights.txt
+	$(GHC) -outputdir build/sent.o -o build/sent Sent.hs
+	./build/sent $(of)
+
 build/lights.txt: draw.py
 	mkdir -p build
 	python3 draw.py lights
@@ -23,4 +28,4 @@ build/lights.txt: draw.py
 clean:
 	rm -rf build
 
-.PHONY: pictures picture check clean
+.PHONY: pictures picture check sent clean

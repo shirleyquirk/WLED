@@ -60,7 +60,7 @@ run how knobs nodes places = drop 1 . scanl tick Map.empty
       Const v -> v
       Time -> t
       Knob name v _ -> Map.findWithDefault v name knobs
-      Sum rule xs -> rule.exactly (map (numberAt p now t i) xs)
+      Sum rule xs -> exactly rule (map (numberAt p now t i) xs)
       Inside field -> if field == X then fst p else snd p
       Beside w dx dy field | Pixels wide high _ <- now Map.! w ->
         let (x, y) = (i `mod` wide + dx, i `div` wide + dy)
@@ -121,7 +121,7 @@ range knobs now n = case n of
   Beside _ _ _ _ -> (0, 1)
   Each _ field | field `elem` [X, Y] -> (-1, 1)
                | otherwise -> (0, 1)
-  Sum rule xs -> rule.within (map (range knobs now) xs)
+  Sum rule xs -> within rule (map (range knobs now) xs)
 
 -- | Circles can be found from a light if they sit on a grid's cells and there's a limit to how wide they get.
 near :: How -> Point -> Double -> (Wire -> Maybe (Int, Int)) -> Maybe Near

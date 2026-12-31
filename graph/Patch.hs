@@ -70,9 +70,7 @@ missing what = errorWithoutStackTrace (what ++ ", and it wasn't given one")
 -- What a grid offers after a dot. Each is one value for every cell.
 instance HasField "position" Grid Point where getField (Grid g) = Point (Each g X) (Each g Y)
 instance HasField "colour" Grid Colour where getField (Grid g) = Colour (Each g Red) (Each g Green) (Each g Blue) 1
-instance HasField "bright" Grid Number where
-  getField g = Sum (Rule maximum (\rs -> (maximum (map fst rs), maximum (map snd rs)))) [c.red, c.green, c.blue]
-    where c = g.colour
+instance HasField "bright" Grid Number where getField g = let c = g.colour in larger c.red (larger c.green c.blue)
 
 -- | An empty grid.
 cells :: Takes (Int -> Int -> Patch Grid) Grid

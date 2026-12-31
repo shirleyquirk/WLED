@@ -5,7 +5,7 @@ of wire can say two things: a circle for every pixel of a small dithered picture
 path with a trail, like reverb. It can. `Patches.hs` has both.
 
 `make` works them out the slow, plain way and draws a GIF of each, on the first tree's lights seen from above. It needs
-`ghc` 9.2 or later (with its `containers` and `mtl`) and Python with Pillow.
+`ghc` 9.2 or later (with its `containers`, `mtl`, `bytestring` and `text`) and Python with Pillow.
 
 **To write one,** change `mine` in `Guide.hs` and run `make picture of=mine`. That makes `build/mine.gif`.
 
@@ -14,8 +14,10 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `Guide.hs` | **Start here to write patches.** Small examples, one idea each |
 | `Patches.hs` | The two patches above, and two more for the checks |
 | `Patch.hs` | The language: every node, and how a patch becomes a graph |
-| `Graph.hs` | The graph: numbered nodes, and the sums between them. What a board would be sent |
+| `Graph.hs` | The graph: numbered nodes, and the sums between them |
 | `Meaning.hs` | What a graph looks like, and how much work it is |
+| `Format.hs`, `format.md` | The graph as bytes, for sending to a board: the code, and what each byte means |
+| `Sent.hs` | Checks the format on every patch in `Guide.hs`: `make sent`. `make sent of=spots` lists one |
 | `Draw.hs`, `draw.py` | Turn patches into pictures |
 | `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 | `dots.nim` | One layer of dots, several ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
