@@ -1,7 +1,7 @@
 # The graph format
 
 **A proposal.** This is what a page sends to a board: one patch, as a list of steps, in 100 to 800 bytes. `Format.hs`
-writes and reads it.
+writes and reads it, and `player.nim` reads and plays it.
 
 ## Rules
 
@@ -13,7 +13,8 @@ writes and reads it.
 - **A board refuses a kind of step it doesn't know.** It never skips one.
 - **Nothing in a patch can run for ever or ask for memory later.** Steps can't repeat, and every grid says its size.
 - **Memory ticks at the rate in the header,** whatever the frame rate, so a trail is the same length on any board.
-  `before` changes only on a tick. Everything else follows the clock.
+  `before` shows its grid as it was at the start of the tick before this one, and nothing on the first. If no frame landed
+  there, the player works that tick out. Everything else follows the clock.
 - **Colours are linear.** The board's output does any gamma.
 
 ## Bytes
@@ -47,7 +48,7 @@ A step names another by how far back it is, so the last one is 1. `before` names
 | 7 to 11 | `plus`, `minus`, `times`, `divide`, `larger` | `n`, `n` | Dividing by 0 gives 0 |
 | 12 to 15 | `size`, `sign`, `wave`, `root` | `n` | `wave` is sin(2πn). `root` of less than 0 is 0 |
 | 16 | `clamp` | Lowest, highest, `n` | |
-| 17 | `quantise` | How many steps, `n` | |
+| 17 | `quantise` | How many steps, `n` | Halfway goes to the even one. So it does in `diffuse` |
 | 18 | `pick` | Which palette, red, green or blue, `n` | One part of a colour |
 | 32 | `cells` | Wide, high | An empty grid. Sides are 1 to 255 |
 | 33 | `fill` | `g`, four `n` for red, green, blue, cover | A grid |
@@ -68,11 +69,13 @@ A step names another by how far back it is, so the last one is 1. `before` names
 - Numbers that are used together come from grids of the same size, or are the same everywhere.
 - `inside` is used only in a stamp's colour, and `beside` only in `fill`.
 - A loop comes back the size it started.
+- The memory it needs is there. A player asks for all of it before the first frame.
 
 ## Still to decide
 
 - **How a knob moves.** Proposed: a separate message with the knob's number and a fraction. The patch isn't sent again.
   When a new patch has a knob of the same name, it keeps its place.
 - **Pointing at the line to blame.** A board can say which step it refused. The page needs to keep which line made it.
-- **How big is too big.** Each board should say how much memory and time it has, and the page should add up the patch first.
+- **How much time is too much.** A player refuses a patch that needs too much memory, but not one that's too slow. Each
+  board should say how much of both it has, and the page should add up the patch first.
 - **Hits.** Beats and notes have no steps yet.

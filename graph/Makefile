@@ -21,6 +21,12 @@ sent: build/lights.txt
 	$(GHC) -outputdir build/sent.o -o build/sent Sent.hs
 	./build/sent $(of)
 
+# The Nim player against the reference. Needs nim 2 or later.
+player: sent
+	./build/sent files
+	nim c -r --hints:off --mm:arc --panics:on -d:release --stackTrace:on --lineTrace:on --passC:-fsanitize=address,undefined --passC:-fno-sanitize-recover=all --passL:-fsanitize=address,undefined \
+	  --nimcache:build/player.o -o:build/playertest playertest.nim
+
 build/lights.txt: draw.py
 	mkdir -p build
 	python3 draw.py lights
@@ -28,4 +34,4 @@ build/lights.txt: draw.py
 clean:
 	rm -rf build
 
-.PHONY: pictures picture check sent clean
+.PHONY: pictures picture check sent player clean

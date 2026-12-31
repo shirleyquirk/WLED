@@ -18,6 +18,9 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `Meaning.hs` | What a graph looks like, and how much work it is |
 | `Format.hs`, `format.md` | The graph as bytes, for sending to a board: the code, and what each byte means |
 | `Sent.hs` | Checks the format on every patch in `Guide.hs`: `make sent`. `make sent of=spots` lists one |
+| `player.nim` | Plays those bytes, on a board or a computer |
+| `playertest.nim` | Checks the player against `Meaning.hs` and `Format.hs`: `make player`, with Nim 2 or later |
+| `playerbench.nim` | Plays every patch on an emulated ESP32 and counts the cost: `animation/bench/run.sh graph/playerbench.nim`, after `make player` and `animation/bench/get-tools.sh` |
 | `Draw.hs`, `draw.py` | Turn patches into pictures |
 | `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 | `dots.nim` | One layer of dots, several ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
@@ -34,6 +37,22 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 - **A shape needn't become pixels.** `draw` makes it a grid. `look` works it out just where the lights are.
 - **A mapping is the point each light looks at:** two numbers for each light.
 - **`loop` is the only way round in a circle,** and it goes through a memory that holds the last tick.
+
+## On an emulated ESP32
+
+`playerbench.nim` colours all 812 lights from each patch's bytes. Every light is within half a step of 255 of `Meaning.hs`, for
+the first three ticks. Instructions are in thousands. At 25 frames a second one core has about 3,800, if an instruction
+takes 2.5 cycles, which is a guess.
+
+| Patch | A frame | A frame with no runtime checks | Memory, KB |
+|---|---|---|---|
+| `oneDot` | 378 | 243 | 31 |
+| `ball` | 580 | 403 | 97 |
+| `spots` | 1,272 | 901 | 39 |
+| `blurred` | 1,858 | 1,200 | 57 |
+| `flowers` | 2,206 | 1,478 | 44 |
+
+Runtime checks are on. The emulator counts instructions, not time, and nothing here has run on a real board.
 
 ## Written so that it can be fast
 
