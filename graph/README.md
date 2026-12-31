@@ -138,4 +138,4 @@ order and the rest have defaults. A dot reads part of a value: `picture.colour`.
 
 ## Not here
 
-Hits, a page to move the knobs, a player for the board, and a real board. Stamps that don't sit on a grid are all tried.
+Hits, a page to move the knobs, and a real board. `Meaning.hs` tries every stamp that doesn't sit on a grid; the player doesn't.
