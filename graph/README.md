@@ -102,10 +102,10 @@ Overlaps have to be laid in order, so circles can't share a vector. Lights can: 
 that look for their lights already work that way, on runs of about 9 to 23 lights. On a PC, four at a time takes 1.27 ns a
 light against 2.73 for runs of 8, and 1.01 against 2.43 for runs of 16 (`lanes.c`).
 
-## Inputs by name
+## Inputs by name or position
 
-`Named.hs` tries `stamp { at = ..., size = ... }`: any order, with defaults for the rest. The other files give inputs by
-position.
+`Named.hs` tries `stamp { at = ..., size = ... }`, in any order with defaults for the rest, beside `stamp place size paint`.
+Both work for one node. The other files give inputs by position.
 
 ## Not here
 
