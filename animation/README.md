@@ -14,7 +14,7 @@ To count instructions on an emulated ESP32 (x86-64 Linux, Python 3.13, CMake and
 `libslirp0` and `libpixman-1-0`):
 
     bench/get-tools.sh        # once: pinned compiler, ESP-IDF, emulator and Nim, into bench/tools
-    bench/run.sh
+    bench/run.sh              # or bench/run.sh <a Nim file of your own>
 
 | File | What it is |
 |---|---|

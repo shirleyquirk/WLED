@@ -12,6 +12,7 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `Patches.hs` | **Start here.** The two patches |
 | `Graph.hs` | The wires, the nodes, and what they mean |
 | `Draw.hs`, `draw.py` | Turn them into pictures |
+| `dots.nim` | One layer of dots, five ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
 | `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 
 ## The idea
@@ -48,7 +49,31 @@ A spread of 1 is a circle that just touches the next, for a cell at full brightn
 
 `diffuse` and `loop` need whole grids, as each cell depends on others that no light asked for.
 
+## On an emulated ESP32
+
+Thousands of instructions a frame for 812 lights, everything included: the picture, the circles, and the blending. Nim's
+checks are off; with them on, the cheapest way takes 9 to 11% more. At 25 frames a second one core has roughly 3,800, if an instruction takes 2.5 cycles, which is a guess.
+
+| 12 x 12 circles | Spread 1 | 2 | 3 | 5 |
+|---|---|---|---|---|
+| Try every circle | 3,788 | 3,934 | 4,170 | 4,889 |
+| Draw on a 48 x 48 canvas, then read | 476 | 1,162 | 2,159 | 5,015 |
+| Only near, work out a circle at every visit | 351 | 1,059 | 2,196 | 5,606 |
+| Only near, work out every circle first | 239 | 475 | 847 | 1,942 |
+| Only near, work out a circle when first asked, and keep it | 229 | 477 | 857 | 1,978 |
+
+| 48 x 48 circles | Spread 1 | 2 | 3 | 5 |
+|---|---|---|---|---|
+| Only near, work out a circle at every visit | 350 | 1,066 | 2,241 | 5,990 |
+| Only near, work out every circle first | 722 | 962 | 1,343 | 2,537 |
+| Only near, work out a circle when first asked, and keep it | 317 | 669 | 1,130 | 2,436 |
+
+Every way but the canvas gives every light exactly the same colour. The canvas is coarser, so it differs.
+
+**Work it out when first asked, and keep it** is the cheapest or within 2% of it every time. So the compiler doesn't have to
+choose. It needs room for every cell, and a mark for each to say it's known: 16 bytes and 1 byte here.
+
 ## Not here
 
-Hits, a page to move the knobs, a player for the board, and time or instructions taken: only visits are counted. Circles
+Hits, a page to move the knobs, a player for the board, and a real board. Circles
 that don't sit on a grid are all tried.
