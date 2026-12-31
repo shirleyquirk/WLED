@@ -107,6 +107,10 @@ light against 2.73 for runs of 8, and 1.01 against 2.43 for runs of 16 (`lanes.c
 `Named.hs` tries `stamp { at = ..., size = ... }`, in any order with defaults for the rest, beside `stamp place size paint`.
 Both work for one node. The other files give inputs by position.
 
+## Parts with a dot
+
+`Dot.hs` tries `picture.colour` for reading part of a value, beside a node whose input is also called `colour`.
+
 ## Not here
 
 Hits, a page to move the knobs, a player for the board, and a real board. Circles
