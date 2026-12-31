@@ -12,6 +12,7 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `Patches.hs` | **Start here.** The two patches |
 | `Graph.hs` | The wires, the nodes, and what they mean |
 | `Draw.hs`, `draw.py` | Turn them into pictures |
+| `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 
 ## The idea
 
@@ -25,7 +26,29 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 - **A mapping is the point each light looks at:** two numbers for each light.
 - **`loop` is the only way round in a circle,** and it goes through a memory that holds the last tick.
 
+## Only what the lights need
+
+`look` works backwards. For each light it finds the few circles that could reach it, and never draws a canvas. That needs
+three things from `circle`, and nothing else from whoever writes the patch:
+
+- **Where circles sit.** Centres that come from `position` are on the grid, so the nearby ones follow from the light's place.
+- **How far one can reach.** Every sum knows its lowest and highest answer as well as its exact one, so the widest circle is
+  known from the formula for the radius. With knobs anywhere in their range, that gives the worst case before a patch runs.
+- **What overlap means.** `Brightest` or `OnTop`. Nearby circles are visited in the order they'd be drawn, so `OnTop` is right too.
+
+Without the first two it tries every circle: right, but slow. `make check` compares both ways exactly, on 812 lights.
+A spread of 1 is a circle that just touches the next, for a cell at full brightness.
+
+| Cells | Spread | Circles tried, all | Only near | A light | Cells asked for |
+|---|---|---|---|---|---|
+| 12 x 12 | 1 | 116,928 | 815 | 1 | 93 of 144 |
+| 12 x 12 | 2 | 116,928 | 3,240 | 4 | 122 of 144 |
+| 12 x 12 | 5 | 116,928 | 19,224 | 24 | 144 of 144 |
+| 48 x 48 | 2 | 1,870,848 | 3,248 | 4 | 955 of 2,304 |
+
+`diffuse` and `loop` need whole grids, as each cell depends on others that no light asked for.
+
 ## Not here
 
-Knobs that move, hits, a player for the board, and any idea of cost. For each cell, `look` tries every circle. A real one
-has to try only those nearby.
+Hits, a page to move the knobs, a player for the board, and time or instructions taken: only visits are counted. Circles
+that don't sit on a grid are all tried.

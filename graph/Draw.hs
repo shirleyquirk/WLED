@@ -18,7 +18,7 @@ readPlace line = case map read (words line) of
 save :: [(Double, Double)] -> (String, Patch Lights) -> IO ()
 save places (name, patch) = do
   let (_, nodes) = build patch
-      ticks = run nodes places [ fromIntegral i / 25 | i <- [0 .. 124 :: Int] ]
+      ticks = run OnlyNear Map.empty nodes places [ fromIntegral i / 25 | i <- [0 .. 124 :: Int] ]
   writeFile ("build/" ++ name ++ ".nodes") (unlines [ show w ++ " " ++ title n | (w, n) <- Map.toList nodes ])
   writeFile ("build/" ++ name ++ ".frames") (unlines [ line | (tick, True) <- zip ticks (cycle [True, False]), line <- concatMap values (Map.toList tick) ++ ["end"] ])
 

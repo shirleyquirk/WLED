@@ -10,7 +10,7 @@ spots = do
   canvas  <- cells 12 12
   picture <- fill canvas (grey (clouds (position canvas)))
   coarse  <- diffuse 4 picture
-  dots    <- circle (position coarse) (size * (0.3 + bright coarse)) (palette sunset (bright coarse))
+  dots    <- circle Brightest (position coarse) (size * (0.3 + bright coarse)) (palette sunset (bright coarse))
   lights  <- place
   look (turned (time / 20) lights) dots
   where
@@ -21,7 +21,7 @@ spots = do
 -- | One circle on a Lissajous path. It goes two ways: straight to the lights, and through a trail, like reverb.
 ball :: Patch Lights
 ball = do
-  dot    <- circle (Point (0.7 * wave (time * 3 / 8)) (0.7 * wave (time * 2 / 8 + 0.25))) 0.2 (palette sunset 0.9)
+  dot    <- circle Brightest (Point (0.7 * wave (time * 3 / 8)) (0.7 * wave (time * 2 / 8 + 0.25))) 0.2 (palette sunset 0.9)
   echo   <- trail fade 24 24 dot
   lights <- place
   dry    <- look lights dot
@@ -31,3 +31,16 @@ ball = do
 
 sunset :: [(Double, Double, Double)]
 sunset = [(0.1, 0, 0.3), (0.7, 0, 0.3), (1, 0.35, 0), (1, 0.8, 0.3)]
+
+-- | A circle for each cell of a picture this many cells across, some overlapping. `spread` 1 just touches the next.
+dots :: Int -> Patch Lights
+dots n = do
+  canvas  <- cells n n
+  let Point x y = position canvas
+  picture <- fill canvas (Colour (part x) (part (y + 0.3)) (part (0.6 - x * y)) 1)
+  circles <- circle OnTop (position picture) (spread * (0.4 + 0.6 * bright picture) / fromIntegral n) (colour picture)
+  lights  <- place
+  look lights circles
+  where
+    spread = knob "spread" 1 (0.5, 5)
+    part a = 0.5 + 0.5 * wave (time / 5 + a)

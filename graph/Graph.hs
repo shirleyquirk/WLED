@@ -10,17 +10,20 @@ module Graph
     -- * Grids: a width, a height, and a colour in each cell
   , cells, position, colour, bright, fill, diffuse, draw, trail, loop, lighten, dim
     -- * Shapes: no pixels
-  , circle
+  , circle, Overlap (..)
     -- * Lights
   , place, turned, look, over
     -- * Running it
-  , Patch, Node (..), Op (..), Wire, Value (..), build, run
+  , Patch, Node (..), Op (..), Wire, Value (..), build, run, Knobs, How (..)
+    -- * How much work it is
+  , Work (..), work, worst
   ) where
 
 import Control.Monad.State.Strict
-import qualified Data.Map.Strict as Map
-import Data.Map.Strict (Map)
+import qualified Data.Map.Lazy as Map
+import Data.Map.Lazy (Map)
 import Data.List (foldl')
+import qualified Data.Set as Set
 
 type Wire = Int
 
@@ -34,7 +37,13 @@ data Number
   | Time
   | Knob String Double (Double, Double)
   | Each Wire Field
-  | Sum String ([Double] -> Double) [Number]
+  | Sum Rule [Number]
+
+-- | What a sum does to numbers, and to the lowest and highest they can be. The second is what lets the
+-- compiler know how far a circle can reach without looking inside anything.
+data Rule = Rule { exactly :: [Double] -> Double, within :: [Range] -> Range }
+
+type Range = (Double, Double)
 
 data Field = X | Y | Red | Green | Blue
   deriving (Eq, Ord, Show)
@@ -46,7 +55,7 @@ data Op
   = Cells Int Int
   | Fill Wire Colour
   | Diffuse Double Wire
-  | Circle Point Number Colour
+  | Circle Overlap Point Number Colour
   | Draw Int Int Wire
   | Before Int Int Wire            -- ^ what a grid was on the last tick: the only way to make a loop
   | Lighten Wire Wire
@@ -54,6 +63,9 @@ data Op
   | Place
   | Look Point Wire
   | Over Wire Wire
+
+-- | Where circles overlap: the brightest wins, or later ones lie on top of earlier ones.
+data Overlap = Brightest | OnTop
 
 data Node = Node { title :: String, op :: Op }
 
@@ -69,22 +81,34 @@ node name o = do
 -- Numbers ---------------------------------------------------------------------
 
 instance Num Number where
-  (+) = both "+" (+)
-  (-) = both "-" (-)
-  (*) = both "*" (*)
-  abs = one "abs" abs
-  signum = one "sign" signum
+  (+) = both (+) (\(a, b) (c, d) -> (a + c, b + d))
+  (-) = both (-) (\(a, b) (c, d) -> (a - d, b - c))
+  (*) = both (*) (corners (*))
+  abs = one abs (\(a, b) -> (if a <= 0 && b >= 0 then 0 else min (abs a) (abs b), max (abs a) (abs b)))
+  signum = rising signum
   fromInteger = Const . fromInteger
 
 instance Fractional Number where
-  (/) = both "/" (\a b -> if b == 0 then 0 else a / b)
+  (/) = both safely (\r (c, d) -> if c <= 0 && d >= 0 then anything else corners (/) r (c, d))
+    where safely a b = if b == 0 then 0 else a / b
   fromRational = Const . fromRational
 
-one :: String -> (Double -> Double) -> Number -> Number
-one name f a = Sum name (f . head) [a]
+anything :: Range
+anything = (-1 / 0, 1 / 0)
 
-both :: String -> (Double -> Double -> Double) -> Number -> Number -> Number
-both name f a b = Sum name (\xs -> f (head xs) (xs !! 1)) [a, b]
+corners :: (Double -> Double -> Double) -> Range -> Range -> Range
+corners f (a, b) (c, d) = (minimum all4, maximum all4)
+  where all4 = [ if isNaN v then 0 else v | v <- [f a c, f a d, f b c, f b d] ]
+
+one :: (Double -> Double) -> (Range -> Range) -> Number -> Number
+one f range a = Sum (Rule (f . head) (range . head)) [a]
+
+both :: (Double -> Double -> Double) -> (Range -> Range -> Range) -> Number -> Number -> Number
+both f range a b = Sum (Rule (\xs -> f (head xs) (xs !! 1)) (\rs -> range (head rs) (rs !! 1))) [a, b]
+
+-- | A sum whose answer never falls as its number rises.
+rising :: (Double -> Double) -> Number -> Number
+rising f = one f (\(a, b) -> (f a, f b))
 
 time :: Number
 time = Time
@@ -94,21 +118,22 @@ knob = Knob
 
 -- | From -1 to 1 and back, once for every 1.
 wave :: Number -> Number
-wave = one "wave" (\a -> sin (2 * pi * a))
+wave = one turn (\(a, b) -> if a == b then (turn a, turn a) else (-1, 1))
+  where turn a = sin (2 * pi * a)
 
 clamp :: Double -> Double -> Number -> Number
-clamp low high = one "clamp" (max low . min high)
+clamp low high = rising (max low . min high)
 
 -- | So many steps, from 0 to 1.
 quantise :: Int -> Number -> Number
-quantise n = one "quantise" (\a -> fromIntegral (round (max 0 (min 1 a) * top) :: Int) / top)
+quantise n = rising (\a -> fromIntegral (round (max 0 (min 1 a) * top) :: Int) / top)
   where top = fromIntegral (n - 1)
 
 -- | Evenly spaced colours, from 0 to 1.
 palette :: [(Double, Double, Double)] -> Number -> Colour
 palette colours a = Colour (part (\(r, _, _) -> r)) (part (\(_, g, _) -> g)) (part (\(_, _, b) -> b)) 1
   where
-    part which = one "palette" (mix (map which colours)) a
+    part which = let levels = map which colours in one (mix levels) (const (minimum levels, maximum levels)) a
     mix levels v =
       let at = max 0 (min 1 v) * fromIntegral (length levels - 1)
           i = min (length levels - 2) (floor at)
@@ -128,7 +153,7 @@ colour :: Grid -> Colour
 colour (Grid g) = Colour (Each g Red) (Each g Green) (Each g Blue) 1
 
 bright :: Grid -> Number
-bright g = Sum "max" maximum [red c, green c, blue c] where c = colour g
+bright g = Sum (Rule maximum (\rs -> (maximum (map fst rs), maximum (map snd rs)))) [red c, green c, blue c] where c = colour g
 
 fill :: Grid -> Colour -> Patch Grid
 fill (Grid g) c = Grid <$> node "fill" (Fill g c)
@@ -137,9 +162,10 @@ fill (Grid g) c = Grid <$> node "fill" (Fill g c)
 diffuse :: Int -> Grid -> Patch Grid
 diffuse shades (Grid g) = Grid <$> node "diffuse" (Diffuse (fromIntegral shades) g)
 
--- | A circle. If any of its numbers comes from a grid's cells, that's a circle for each cell.
-circle :: Point -> Number -> Colour -> Patch Shape
-circle at radius c = Shape <$> node "circle" (Circle at radius c)
+-- | A circle, fading to nothing at its radius. If any of its numbers comes from a grid's cells, that's a circle
+-- for each cell.
+circle :: Overlap -> Point -> Number -> Colour -> Patch Shape
+circle overlap at radius c = Shape <$> node "circle" (Circle overlap at radius c)
 
 -- | Shapes have no pixels until they're drawn.
 draw :: Int -> Int -> Shape -> Patch Grid
@@ -187,19 +213,26 @@ over (Lights a) (Lights b) = Lights <$> node "over" (Over a b)
 build :: Patch Lights -> (Wire, Map Wire Node)
 build p = let (Lights out, nodes) = runState p Map.empty in (out, nodes)
 
--- What a graph means: worked out plainly, tick by tick ------------------------------
+-- What a graph means ------------------------------------------------------------------
 
 type Rgba = [Double]
+type Knobs = Map String Double
+
+-- | Both give the same picture. `TryAll` tries every circle at every light. `OnlyNear` tries those that could reach.
+data How = TryAll | OnlyNear
 
 data Value
   = Pixels Int Int (Map Int Rgba)
-  | Circles [(Double, Double, Double, Rgba)]
+  | Circles Overlap (Maybe Near) (Map Int (Double, Double, Double, Rgba))
   | Spots [(Double, Double)]
   | Lit [Rgba]
 
--- | Every node's value on each tick, for lights at these places.
-run :: Map Wire Node -> [(Double, Double)] -> [Double] -> [Map Wire Value]
-run nodes places = drop 1 . scanl tick Map.empty
+-- | Circles that sit on the cells of a grid this size, none wider than this.
+data Near = Near Int Int Double
+
+-- | Every node's value on each tick, for lights at these places. Cells are worked out when something looks at them.
+run :: How -> Knobs -> Map Wire Node -> [(Double, Double)] -> [Double] -> [Map Wire Value]
+run how knobs nodes places = drop 1 . scanl tick Map.empty
   where
     tick before t = foldl' (\now (w, n) -> Map.insert w (value before now t (op n)) now) Map.empty (Map.toAscList nodes)
     blank = [0, 0, 0, 0]
@@ -212,8 +245,9 @@ run nodes places = drop 1 . scanl tick Map.empty
       Lighten a b | Pixels w h p <- now Map.! a, Pixels w' h' q <- now Map.! b ->
         if (w, h) /= (w', h') then error "these grids aren't the same size: draw one again" else Pixels w h (Map.unionWith (zipWith max) p q)
       Diffuse shades g | Pixels w h px <- now Map.! g -> Pixels w h (passOn shades w h px)
-      Circle (Point x y) r c ->
-        Circles [ (number now t i x, number now t i y, number now t i r, rgba now t c i) | i <- [0 .. count now [x, y, r, red c, green c, blue c, cover c] - 1] ]
+      Circle overlap at@(Point x y) r c ->
+        Circles overlap (near how at (snd (range knobs (Just t) r)) (sizeOf now))
+          (Map.fromList [ (i, (number now t i x, number now t i y, number now t i r, rgba now t c i)) | i <- [0 .. count now [x, y, r, red c, green c, blue c, cover c] - 1] ])
       Draw w h s -> Pixels w h (Map.fromList [ (i, seen (now Map.! s) (middle w h i)) | i <- [0 .. w * h - 1] ])
       Place -> Spots places
       Look (Point x y) s -> Lit [ seen (now Map.! s) (number now t i x, number now t i y) | i <- [0 .. length places - 1] ]
@@ -225,8 +259,8 @@ run nodes places = drop 1 . scanl tick Map.empty
     number now t i n = case n of
       Const v -> v
       Time -> t
-      Knob _ v _ -> v
-      Sum _ f xs -> f (map (number now t i) xs)
+      Knob name v _ -> Map.findWithDefault v name knobs
+      Sum rule xs -> exactly rule (map (number now t i) xs)
       Each w field -> case (now Map.! w, field) of
         (Pixels wide high _, X) -> fst (middle wide high i)
         (Pixels wide high _, Y) -> snd (middle wide high i)
@@ -241,18 +275,18 @@ run nodes places = drop 1 . scanl tick Map.empty
       sizes | all ((== snd (head sizes)) . snd) sizes -> product (snd (head sizes))
             | otherwise -> error "a circle for each cell of which grid? These have different sizes"
     size v = case v of { Pixels w h _ -> [w, h]; Spots ps -> [length ps]; _ -> [] }
-    froms n = case n of { Each w _ -> [w]; Sum _ _ xs -> concatMap froms xs; _ -> [] }
-
-    middle :: Int -> Int -> Int -> (Double, Double)
-    middle w h i = (at (i `mod` w) w, at (i `div` w) h)
-      where at a n = (2 * fromIntegral a + 1) / fromIntegral n - 1
+    sizeOf now w = case now Map.! w of { Pixels wide high _ -> Just (wide, high); _ -> Nothing }
+    froms n = case n of { Each w _ -> [w]; Sum _ xs -> concatMap froms xs; _ -> [] }
 
     -- The colour at a point. A shape is worked out right there; a grid is the cell the point is in.
-    seen v (x, y) = case v of
-      Circles cs -> foldl' (zipWith max) blank
-        [ map (* k) c | (cx, cy, r, c) <- cs, let k = max 0 (min 1 ((r - sqrt ((x - cx) ^ two + (y - cy) ^ two)) / (0.25 * max 0.001 r))), k > 0 ]
+    seen v at@(x, y) = case v of
+      Circles overlap where' cs -> foldl' (join overlap) blank
+        [ map (* k) c | i <- maybe (Map.keys cs) (`reaching` at) where', let (cx, cy, r, c) = cs Map.! i
+                      , let k = max 0 (min 1 ((r - sqrt ((x - cx) ^ two + (y - cy) ^ two)) / (0.25 * max 0.001 r))), k > 0 ]
       Pixels w h px | abs x < 1, abs y < 1 -> px Map.! (floor ((y + 1) / 2 * fromIntegral h) * w + floor ((x + 1) / 2 * fromIntegral w))
       _ -> blank
+    join Brightest under new = zipWith max under new
+    join OnTop under new = zipWith (\u n -> n + u * (1 - last new)) under new
     two = 2 :: Int
 
     passOn shades w h px = fst (foldl' cell (px, Map.map (map (const 0)) px) [0 .. w * h - 1])
@@ -265,3 +299,47 @@ run nodes places = drop 1 . scanl tick Map.empty
               share m (dx, dy, k) | x + dx >= 0, x + dx < w, y + dy < h = Map.adjust (zipWith (\e o -> o + k * e) off) (i + dy * w + dx) m
                                   | otherwise = m
           in (Map.insert i got out, foldl' share owed [(1, 0, 7 / 16), (-1, 1, 3 / 16), (0, 1, 5 / 16), (1, 1, 1 / 16)])
+
+middle :: Int -> Int -> Int -> (Double, Double)
+middle w h i = (at (i `mod` w) w, at (i `div` w) h)
+  where at a n = (2 * fromIntegral a + 1) / fromIntegral n - 1
+
+-- Working backwards from the lights ----------------------------------------------------
+
+-- | The lowest and highest a number can be. With a time, knobs are where they are now; without, anywhere they go.
+range :: Knobs -> Maybe Double -> Number -> Range
+range knobs now n = case n of
+  Const v -> (v, v)
+  Time -> maybe anything (\t -> (t, t)) now
+  Knob name v ends -> maybe ends (const (let a = Map.findWithDefault v name knobs in (a, a))) now
+  Each _ field | field `elem` [X, Y] -> (-1, 1)
+               | otherwise -> (0, 1)
+  Sum rule xs -> within rule (map (range knobs now) xs)
+
+-- | Circles can be found from a light if they sit on a grid's cells and there's a limit to how wide they get.
+near :: How -> Point -> Double -> (Wire -> Maybe (Int, Int)) -> Maybe Near
+near OnlyNear (Point (Each g X) (Each g' Y)) widest sizeOf
+  | g == g', Just (w, h) <- sizeOf g, not (isInfinite widest) = Just (Near w h widest)
+near _ _ _ _ = Nothing
+
+-- | The cells whose circles could reach a point, in the order they're drawn.
+reaching :: Near -> (Double, Double) -> [Int]
+reaching (Near w h r) (x, y) = [ j * w + i | j <- along y h, i <- along x w ]
+  where along a n = [ max 0 (ceiling (cell (a - r) n)) .. min (n - 1) (floor (cell (a + r) n)) ] :: [Int]
+        cell a n = (a + 1) / 2 * fromIntegral n - 0.5
+
+-- | What it took to colour the lights once.
+data Work = Work
+  { circlesTried :: Int      -- ^ one light looking at one circle
+  , cellsAsked :: Int        -- ^ different cells that some light wanted
+  , cellsThere :: Int }
+
+work :: [(Double, Double)] -> Value -> Work
+work points v = case v of
+  Circles _ where' cs -> let tried = [ maybe (Map.keys cs) (`reaching` at) where' | at <- points ]
+                         in Work (sum (map length tried)) (Set.size (Set.fromList (concat tried))) (Map.size cs)
+  _ -> Work 0 0 0
+
+-- | The widest each circle node can ever get, wherever its knobs go: known before the patch runs.
+worst :: Map Wire Node -> [(Wire, Double)]
+worst nodes = [ (w, snd (range Map.empty Nothing r)) | (w, Node _ (Circle _ _ r _)) <- Map.toList nodes ]
