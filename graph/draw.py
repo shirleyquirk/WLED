@@ -8,7 +8,7 @@ tree = here / "../usermods/dreambox/source/trees/first/tree-layout.json"
 SIDE, GAP, TOP = 300, 14, 34
 SHOWN = {"spots": [("picture", "a grid, 12 x 12"), ("coarse", "dithered"), ("look", "circles, seen by the lights")],
          "ball": [("draw", "the circle, drawn 24 x 24"), ("lighten", "with its trail"), ("over", "both, seen by the lights")]}
-WHERE = {"spots": {"picture": "fill", "coarse": "diffuse"}, "ball": {}}
+WHERE = {"spots": {"picture": "fill", "coarse": "diffuse"}}
 
 
 def places():
@@ -41,10 +41,11 @@ def gif(name):
             wire, *rest = line.split()
             rows[wire] = list(map(int, rest))
             continue
-        im = Image.new("RGB", (3 * SIDE + 4 * GAP, TOP + SIDE + GAP), (30, 30, 36))
+        shown = SHOWN.get(name) or [(list(titles)[-1], "seen by the lights")]
+        im = Image.new("RGB", (len(shown) * (SIDE + GAP) + GAP, TOP + SIDE + GAP), (30, 30, 36))
         draw = ImageDraw.Draw(im)
-        for k, (node, label) in enumerate(SHOWN[name]):
-            wide, high, *values = rows[titles[WHERE[name].get(node, node)]]
+        for k, (node, label) in enumerate(shown):
+            wide, high, *values = rows[titles[WHERE.get(name, {}).get(node, node)]]
             left = GAP + k * (SIDE + GAP)
             draw.text((left, 9), label, fill=(225, 225, 230), font=font)
             panel(draw, left, wide, high, values)

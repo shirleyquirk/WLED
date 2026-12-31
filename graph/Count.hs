@@ -1,10 +1,13 @@
+{-# LANGUAGE OverloadedRecordDot #-}
 -- | Checks that looking only at nearby circles changes nothing, and counts the work. Fails if a light differs.
 module Main (main) where
 
 import Control.Monad (unless)
 import qualified Data.Map.Strict as Map
 import System.Exit (exitFailure)
-import Graph
+import Graph (Wire)
+import Meaning
+import Patch
 import Patches
 
 main :: IO ()
@@ -24,9 +27,9 @@ row places (n, spread) = do
       tally how = head [ work places v | v@Stamps {} <- Map.elems (last (ticks how places (dots n) knobs)) ]
       near = tally OnlyNear
   putStrLn (concat (zipWith pad [10, 8, 14, 11, 9, 0]
-    [ show n ++ " x " ++ show n, show spread, show (circlesTried (tally TryAll)), show (circlesTried near)
-    , show (fromIntegral (round (10 * fromIntegral (circlesTried near) / fromIntegral (length places) :: Double) :: Int) / 10 :: Double)
-    , show (cellsAsked near) ++ " of " ++ show (cellsThere near) ]))
+    [ show n ++ " x " ++ show n, show spread, show ((tally TryAll).circlesTried), show (near.circlesTried)
+    , show (fromIntegral (round (10 * fromIntegral (near.circlesTried) / fromIntegral (length places) :: Double) :: Int) / 10 :: Double)
+    , show (near.cellsAsked) ++ " of " ++ show (near.cellsThere) ]))
   pure (lit TryAll places (dots n) knobs == lit OnlyNear places (dots n) knobs)
   where pad k s = s ++ replicate (k - length s) ' '
 

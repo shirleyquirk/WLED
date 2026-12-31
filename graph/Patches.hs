@@ -1,28 +1,34 @@
--- | Two patches to test the graph on.
+{-# LANGUAGE OverloadedRecordDot #-}
+-- | Patches to test the language on.
 module Patches where
 
-import Graph
+import Patch
 
 -- | A circle for every cell of a small dithered picture. Where it is comes from the cell, how wide from how
 -- bright the cell is, and its colour from a palette.
 spots :: Patch Lights
 spots = do
-  canvas  <- cells 12 12
-  picture <- fill canvas (grey (clouds (position canvas)))
-  coarse  <- diffuse 4 picture
-  dots    <- circle Brightest (position coarse) (size * (0.3 + bright coarse)) (palette sunset (bright coarse))
+  canvas  <- cells { wide = 12, high = 12 }
+  picture <- fill { grid = canvas, colour = grey (clouds canvas.position) }
+  coarse  <- diffuse { grid = picture, levels = 4 }
+  dots    <- circle { at = coarse.position
+                    , size = spread * (0.3 + coarse.bright)
+                    , colour = palette sunset coarse.bright
+                    , overlap = Brightest }
   lights  <- place
   look (turned (time / 20) lights) dots
   where
-    size = knob "size" 0.1 (0.02, 0.3)
-    grey v = Colour v v v 1
-    clouds (Point x y) = 0.5 + 0.25 * wave (0.6 * x + time / 7) + 0.25 * wave (0.5 * y - 0.4 * x - time / 9)
+    spread = knob "spread" 0.1 (0.02, 0.3)
+    clouds p = 0.5 + 0.25 * wave (0.6 * p.x + time / 7) + 0.25 * wave (0.5 * p.y - 0.4 * p.x - time / 9)
 
 -- | One circle on a Lissajous path. It goes two ways: straight to the lights, and through a trail, like reverb.
 ball :: Patch Lights
 ball = do
-  dot    <- circle Brightest (Point (0.7 * wave (time * 3 / 8)) (0.7 * wave (time * 2 / 8 + 0.25))) 0.2 (palette sunset 0.9)
-  echo   <- trail fade 24 24 dot
+  dot    <- circle { at = Point (0.7 * wave (time * 3 / 8))
+                                (0.7 * wave (time * 2 / 8 + 0.25))
+                   , size = 0.2
+                   , colour = palette sunset 0.9 }
+  echo   <- trail { shape = dot, feedback = fade, wide = 24, high = 24 }
   lights <- place
   dry    <- look lights dot
   wet    <- look lights echo
@@ -36,9 +42,11 @@ sunset = [(0.1, 0, 0.3), (0.7, 0, 0.3), (1, 0.35, 0), (1, 0.8, 0.3)]
 dots :: Int -> Patch Lights
 dots n = do
   canvas  <- cells n n
-  let Point x y = position canvas
-  picture <- fill canvas (Colour (part x) (part (y + 0.3)) (part (0.6 - x * y)) 1)
-  circles <- circle OnTop (position picture) (spread * (0.4 + 0.6 * bright picture) / fromIntegral n) (colour picture)
+  let p = canvas.position
+  picture <- fill canvas (Colour (part p.x) (part (p.y + 0.3)) (part (0.6 - p.x * p.y)) 1)
+  circles <- circle { at = picture.position
+                    , size = spread * (0.4 + 0.6 * picture.bright) / fromIntegral n
+                    , colour = picture.colour }
   lights  <- place
   look lights circles
   where
@@ -48,13 +56,18 @@ dots n = do
 -- | Not a circle: a flower for each cell, from a blurred picture. Neither function can look further than it says.
 flowers :: Patch Lights
 flowers = do
-  canvas  <- cells 12 12
-  let Point x y = position canvas
-  picture <- fill canvas (Colour (0.5 + 0.5 * wave (x + time / 5)) (0.5 + 0.5 * wave (y - time / 7)) 0.4 1)
-  soft    <- nearby 1 picture average
-  petals  <- stamp OnTop (position soft) (0.25 * bright soft) $ \p@(Point u v) ->
-               colour soft `fading` clamp 0 1 (4 * (0.6 + 0.4 * wave (2 * u * v) - away p))
+  canvas  <- cells { wide = 12, high = 12 }
+  let p = canvas.position
+  picture <- fill { grid = canvas
+                  , colour = Colour (0.5 + 0.5 * wave (p.x + time / 5)) (0.5 + 0.5 * wave (p.y - time / 7)) 0.4 1 }
+  soft    <- nearby { grid = picture, reach = 1, mix = average }
+  petals  <- stamp { at = soft.position
+                   , size = 0.25 * soft.bright
+                   , paint = \q -> soft.colour `fading` clamp 0 1 (4 * (0.6 + 0.4 * wave (2 * q.x * q.y) - away q)) }
   lights  <- place
   look lights petals
-  where average cs = Colour (mean red cs) (mean green cs) (mean blue cs) 1
-        mean part cs = sum (map part cs) / fromIntegral (length cs)
+
+-- | The colour halfway between all of these.
+average :: [Colour] -> Colour
+average cs = Colour (mean [ c.red | c <- cs ]) (mean [ c.green | c <- cs ]) (mean [ c.blue | c <- cs ]) 1
+  where mean ns = sum ns / fromIntegral (length ns)

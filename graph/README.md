@@ -5,16 +5,21 @@ of wire can say two things: a circle for every pixel of a small dithered picture
 path with a trail, like reverb. It can. `Patches.hs` has both.
 
 `make` works them out the slow, plain way and draws a GIF of each, on the first tree's lights seen from above. It needs
-`ghc` (with its `containers` and `mtl`) and Python with Pillow.
+`ghc` 9.2 or later (with its `containers` and `mtl`) and Python with Pillow.
+
+**To write one,** change `mine` in `Guide.hs` and run `make picture of=mine`. That makes `build/mine.gif`.
 
 | File | What |
 |---|---|
-| `Patches.hs` | **Start here.** The two patches |
-| `Graph.hs` | The wires, the nodes, and what they mean |
-| `Draw.hs`, `draw.py` | Turn them into pictures |
+| `Guide.hs` | **Start here to write patches.** Small examples, one idea each |
+| `Patches.hs` | The two patches above, and two more for the checks |
+| `Patch.hs` | The language: every node, and how a patch becomes a graph |
+| `Graph.hs` | The graph: numbered nodes, and the sums between them. What a board would be sent |
+| `Meaning.hs` | What a graph looks like, and how much work it is |
+| `Draw.hs`, `draw.py` | Turn patches into pictures |
+| `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 | `dots.nim` | One layer of dots, several ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
 | `lanes.c` | Whether four lights at a time is quicker than one. The command is at the top of the file |
-| `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 
 ## The idea
 
@@ -36,7 +41,7 @@ compiler knows how far it looks without having to read it.
 | Node | What your function gets | So the compiler knows |
 |---|---|---|
 | `fill` | One cell | It needs that cell only |
-| `nearby 1` | That cell and the ones round it | How many cells away |
+| `nearby` | That cell and those within its reach | How many cells away |
 | `stamp` | A place inside the shape, 0 in the middle and 1 at the edge | Nothing shows beyond the size you gave |
 | `diffuse`, `loop` | The whole grid | It has to be worked out and kept |
 
@@ -104,14 +109,12 @@ light against 2.73 for runs of 8, and 1.01 against 2.43 for runs of 16 (`lanes.c
 
 ## Inputs by name or position
 
-`Named.hs` tries `stamp { at = ..., size = ... }`, in any order with defaults for the rest, beside `stamp place size paint`.
-Both work for one node. The other files give inputs by position.
+A node takes its inputs either way: `circle { at = p, size = 0.2, colour = c }` or `circle p 0.2 c`. By name, they go in any
+order and the rest have defaults. A dot reads part of a value: `picture.colour`.
 
-## Parts with a dot
-
-`Dot.hs` tries `picture.colour` for reading part of a value, beside a node whose input is also called `colour`.
+- **A name that belongs to another node** compiles, and fails when the patch is built: `circle { levels = 2 }`.
+- **A missing input with no default,** such as `diffuse`'s grid, also fails then, and says which.
 
 ## Not here
 
-Hits, a page to move the knobs, a player for the board, and a real board. Circles
-that don't sit on a grid are all tried.
+Hits, a page to move the knobs, a player for the board, and a real board. Stamps that don't sit on a grid are all tried.
