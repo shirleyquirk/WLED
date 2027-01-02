@@ -1,4 +1,4 @@
-{-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE DuplicateRecordFields, OverloadedRecordDot #-}
 -- | The examples in the guide to writing patches. `make picture of=oneDot` draws one.
 module Guide (guide) where
 
@@ -12,6 +12,7 @@ guide =
   [ ("mine", mine)
   , ("oneDot", oneDot), ("sway", sway), ("twoDots", twoDots), ("manyDots", manyDots), ("spin", spin)
   , ("ring", ring), ("blurred", blurred), ("comet", comet)
+  , ("hill", hill), ("snake", snake), ("hoop", hoop), ("rings", rings), ("glass", glass), ("curves", curves), ("holes", holes)
   , ("spots", spots), ("ball", ball), ("flowers", flowers) ]
 
 -- | Yours to change.
@@ -87,3 +88,72 @@ comet = do
     lighten now faded
   lights <- place
   look lights tail
+
+-- | A curve.
+hill :: Patch Lights
+hill = do
+  curve  <- figure { region = Stroke { width = 0.1, path = arch }, colour = Colour 1 0.4 0 1 }
+  lights <- place
+  look lights curve
+
+-- | A curve with two bends, that sways.
+snake :: Patch Lights
+snake = do
+  curve  <- figure { region = Stroke { width = 0.1, path = Bezier [Point (-0.8) 0, Point (-0.2) (1.5 * sway), Point 0.2 (-1.5 * sway), Point 0.8 0] }
+                   , colour = Colour 0.2 1 0.4 1 }
+  lights <- place
+  look lights curve
+  where sway = wave (time / 6)
+
+-- | A hoop that tips towards you and away.
+hoop :: Patch Lights
+hoop = do
+  shape  <- figure { region = Stroke { width = 0.15, path = Ellipse { centre = Point 0 0, width = 1.5, height = 1 + 0.5 * wave (time / 6) } }
+                   , colour = Colour 0.1 0.6 1 1
+                   , feather = 0.05 }
+  lights <- place
+  look lights shape
+
+arch :: Path
+arch = Bezier [Point (-0.7) (-0.6), Point 0 1.2, Point 0.7 (-0.6)]
+
+-- | A ring for each cell, with soft edges.
+rings :: Patch Lights
+rings = do
+  canvas <- cells { wide = 4, high = 4 }
+  let p = canvas.position
+  shape  <- figure { region = Stroke { width = 0.06, path = Ellipse { centre = p, width = 0.3, height = 0.3 } }
+                   , colour = palette sunset (0.5 + 0.5 * p.y)
+                   , feather = 0.03 }
+  lights <- place
+  look lights shape
+
+-- | A wide see-through curve over a disc.
+glass :: Patch Lights
+glass = do
+  curve  <- figure { region = Stroke { width = 0.3, path = arch }, colour = Colour 0 0.4 1 0.5, feather = 0.05 }
+  disc   <- figure { region = Filled { path = Ellipse { centre = Point 0 0, width = 1, height = 1 } }, colour = Colour 1 0.3 0 1 }
+  lights <- place
+  front  <- look lights curve
+  back   <- look lights disc
+  front `over` back
+
+-- | A small curve for each cell.
+curves :: Patch Lights
+curves = do
+  canvas <- cells { wide = 3, high = 3 }
+  let p = canvas.position
+      shift x y = Point (p.x + x) (p.y + y)
+  shape  <- figure { region = Stroke { width = 0.08, path = Bezier [shift (-0.2) (-0.1), shift 0 0.4, shift 0.2 (-0.1)] }
+                   , colour = palette sunset (0.5 + 0.5 * p.y) }
+  lights <- place
+  look lights shape
+
+-- | A box with a hole that moves, coloured from left to right.
+holes :: Patch Lights
+holes = do
+  shape  <- painted { region = Cut Box { centre = Point 0 0, width = 1.4, height = 0.7 }
+                                   Filled { path = Ellipse { centre = Point (0.4 * wave (time / 4)) 0, width = 0.5, height = 0.5 } }
+                    , paint = \p -> palette sunset (0.5 + 0.5 * p.x) }
+  lights <- place
+  look lights shape

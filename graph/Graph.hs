@@ -6,9 +6,10 @@ module Graph
     Wire, Nodes, Node (..), Op (..), Overlap (..)
     -- * Numbers
   , Number (..), Field (..), Rule (..), Range, Colours, Colour (..), Point (..)
-  , exactly, within, anything, time, knob, wave, quantise, clamp, root, larger, palette
+  , sources, exactly, within, anything, time, knob, wave, quantise, clamp, root, larger, palette
   ) where
 
+import Data.List (nub)
 import Data.Map.Lazy (Map)
 
 -- | A wire is the number of the node it comes out of.
@@ -30,6 +31,7 @@ data Op
   | Place
   | Look Point !Wire
   | Over !Wire !Wire
+  | Keep Number                     -- ^ a number that's used more than once. In the bytes it's only its sums
 
 -- | Where stamps overlap: the brightest wins, or later ones lie on top of earlier ones.
 data Overlap = Brightest | OnTop
@@ -43,6 +45,16 @@ data Number
   | Beside Wire Int Int Field      -- ^ a cell so many across and up from this one
   | Inside Field                   -- ^ where we are in a stamp: 0 in the middle, 1 at its edge
   | Sum Rule [Number]
+  | Kept !Wire [Wire]              -- ^ a number that's a node, and its `sources`
+
+-- | The grids, or the lights, that a number has a value for each of.
+sources :: Number -> [Wire]
+sources n = case n of
+  Each w _ -> [w]
+  Beside w _ _ _ -> [w]
+  Sum _ ns -> nub (concatMap sources ns)
+  Kept _ ws -> ws
+  _ -> []
 
 -- | What a sum does. `exactly` gives its answer, and `within` the lowest and highest it can be. The second is what lets
 -- the compiler know how far a circle can reach.

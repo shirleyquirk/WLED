@@ -14,6 +14,7 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `Guide.hs` | **Start here to write patches.** Small examples, one idea each |
 | `Patches.hs` | The two patches above, and two more for the checks |
 | `Patch.hs` | The language: every node, and how a patch becomes a graph |
+| `Region.hs` | Paths, and the regions that strokes and fills cover. It turns them into sums |
 | `Graph.hs` | The graph: numbered nodes, and the sums between them |
 | `Meaning.hs` | What a graph looks like, and how much work it is |
 | `Format.hs`, `format.md` | The graph as bytes, for sending to a board: the code, and what each byte means |
@@ -25,6 +26,8 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `Draw.hs`, `draw.py` | Turn patches into pictures |
 | `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 | `dots.nim` | One layer of dots, several ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
+| `spirals.nim` | Spirals as straight pieces or as arcs, counted on an emulated ESP32: `animation/bench/run.sh graph/spirals.nim`, after `make build/lights.txt` |
+| `join-points.py` | How much work it is to find a curve between two points, given its heading at each |
 | `lanes.c` | Whether four lights at a time is quicker than one. The command is at the top of the file |
 
 ## The idea
@@ -48,7 +51,8 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
     make player                  # makes what the test compares with
     node page/test.js
 
-- **The text is compiled in the page,** by MicroHs 0.18.6. All 12 patches in `Guide.hs` give the same bytes as with GHC. An edit
+- **The text is compiled in the page,** by MicroHs 0.18.6. Patches come out the same size as with GHC, except that the ones with a curve are 2 bytes longer. The reason
+  isn't known. An edit
   takes about 2 seconds in Chromium on a computer. The language is compiled beforehand; only the patch is compiled there.
 - **The lights come from `player.nim`,** the code for the board, built for WebAssembly. `page/libc` has the few C functions
   it needs.
@@ -72,8 +76,33 @@ takes 2.5 cycles, which is a guess.
 | `spots` | 1,272 | 901 | 39 |
 | `blurred` | 1,858 | 1,200 | 57 |
 | `flowers` | 2,206 | 1,478 | 44 |
+| `hill` | 686 | | 39 |
+| `snake` | 705 | | 40 |
+| `hoop` | 1,026 | | 34 |
+| `rings` | 768 | | 34 |
+| `holes` | 1,336 | | 38 |
+| `glass` | 2,808 | | 69 |
+| `curves` | 16,407 | | 104 |
+
+`curves` has a bezier for each of 9 cells, and is four times too slow. A curve for each cell needs a stroke of its own on the
+board. One curve on its own is a row of 16 stamps, each a short line.
 
 Runtime checks are on. The emulator counts instructions, not time, and nothing here has run on a real board.
+
+## Spirals: straight pieces or arcs
+
+`spirals.nim` draws two spirals that have no formula for a place, only for which way they head at each length. Thousands of
+instructions a frame for 812 lights, walking along the curve and finding the nearest place on it for each light near it.
+Blending and colour aren't included. The stroke is 0.1 wide with a feather of 0.03, and "off" is against 1,024 straight pieces.
+
+| Pieces | Cornu, 4 turns | Worst light off, of 255 | Log, 3 turns | Worst light off, of 255 |
+|---|---|---|---|---|
+| 64 straight | 173 | 46 | 278 | 20 |
+| 128 straight | 304 | 12 | 533 | 4 |
+| 256 straight | 577 | 3 | 1,038 | 1 |
+| 32 arcs | 129 | 28 | 147 | 12 |
+| 48 arcs | 153 | 13 | 195 | 4 |
+| 64 arcs | 184 | 7 | 246 | 2 |
 
 ## Written so that it can be fast
 

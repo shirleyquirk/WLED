@@ -24,6 +24,8 @@ data Value
   | Stamps Overlap (Maybe Near) (Map Int (Double, Double, Double, (Double, Double) -> Rgba))
   | Spots [(Double, Double)]
   | Lit [Rgba]
+  -- | A kept number, its lowest and highest, whether it changes across a stamp, and what it is for each cell.
+  | Numbers Number Range Bool (Map Int ((Double, Double) -> Double))
 
 -- | Circles that sit on the cells of a grid this size, none wider than this.
 data Near = Near Int Int Double
@@ -43,14 +45,27 @@ run how knobs nodes places = drop 1 . scanl tick Map.empty
       Lighten a b | Pixels w h p <- now Map.! a, Pixels w' h' q <- now Map.! b ->
         if (w, h) /= (w', h') then error "these grids aren't the same size: draw one again" else Pixels w h (Map.unionWith (zipWith max) p q)
       Diffuse shades g | Pixels w h px <- now Map.! g -> Pixels w h (passOn shades w h px)
-      Stamp overlap at@(Point x y) r c ->
-        Stamps overlap (near how at (snd (range knobs (Just t) r)) (sizeOf now))
+      Keep n -> Numbers n (ranged now (Just t) n) (moves now n) (Map.fromList [ (i, keeping now n (\p -> numberAt p now t i n)) | i <- [0 .. count now [n] - 1] ])
+      Stamp overlap (Point x y) r c ->
+        Stamps overlap (near how (Point (opened now x) (opened now y)) (snd (ranged now (Just t) r)) (sizeOf now))
           (Map.fromList [ (i, (number now t i x, number now t i y, number now t i r, \p -> rgbaAt p now t c i)) | i <- [0 .. count now [x, y, r, c.red, c.green, c.blue, c.cover] - 1] ])
       Draw w h s -> Pixels w h (Map.fromList [ (i, seen (now Map.! s) (middle w h i)) | i <- [0 .. w * h - 1] ])
       Place -> Spots places
       Look (Point x y) s -> Lit [ seen (now Map.! s) (number now t i x, number now t i y) | i <- [0 .. length places - 1] ]
       Over a b | Lit p <- now Map.! a, Lit q <- now Map.! b -> Lit (zipWith (\u v -> zipWith (\c d -> c + d * (1 - last u)) u v) p q)
       _ -> error "a wire of the wrong kind: the types stop this"
+
+    ranged now = range knobs (\w -> case now Map.! w of { Numbers _ r _ _ -> r; _ -> anything })
+    opened now n = case n of { Kept w _ | Numbers whole _ _ _ <- now Map.! w -> whole; _ -> n }
+
+    -- A number that's the same all over a stamp is worked out once.
+    keeping now n f | moves now n = f
+                    | otherwise = let v = f (0, 0) in const v
+    moves now n = case n of
+      Inside _ -> True
+      Sum _ ns -> any (moves now) ns
+      Kept w _ | Numbers _ _ m _ <- now Map.! w -> m
+      _ -> False
 
     rgba = rgbaAt (0, 0)
     rgbaAt p now t (Colour r g b a) i = let k = numberAt p now t i a in [ numberAt p now t i c * k | c <- [r, g, b] ] ++ [k]
@@ -61,6 +76,8 @@ run how knobs nodes places = drop 1 . scanl tick Map.empty
       Time -> t
       Knob name v _ -> Map.findWithDefault v name knobs
       Sum rule xs -> exactly rule (map (numberAt p now t i) xs)
+      Kept w from | Numbers _ _ _ each <- now Map.! w -> (each Map.! (if null from then 0 else i)) p
+      Kept {} -> error "only a number is kept"
       Inside field -> if field == X then fst p else snd p
       Beside w dx dy field | Pixels wide high _ <- now Map.! w ->
         let (x, y) = (i `mod` wide + dx, i `div` wide + dy)
@@ -75,13 +92,12 @@ run how knobs nodes places = drop 1 . scanl tick Map.empty
         _ -> error "only cells and lights have a number each"
 
     -- One circle, or one for each cell. Two different grids can't both decide.
-    count now ns = case Map.toList (Map.fromList [ (w, size (now Map.! w)) | w <- concatMap froms ns ]) of
+    count now ns = case Map.toList (Map.fromList [ (w, size (now Map.! w)) | w <- concatMap sources ns ]) of
       [] -> 1
       sizes | all ((== snd (head sizes)) . snd) sizes -> product (snd (head sizes))
             | otherwise -> error "a circle for each cell of which grid? These have different sizes"
     size v = case v of { Pixels w h _ -> [w, h]; Spots ps -> [length ps]; _ -> [] }
     sizeOf now w = case now Map.! w of { Pixels wide high _ -> Just (wide, high); _ -> Nothing }
-    froms n = case n of { Each w _ -> [w]; Beside w _ _ _ -> [w]; Sum _ xs -> concatMap froms xs; _ -> [] }
 
     -- The colour at a point. A shape is worked out right there; a grid is the cell the point is in.
     seen v at@(x, y) = case v of
@@ -112,8 +128,8 @@ middle w h i = (at (i `mod` w) w, at (i `div` w) h)
 -- Working backwards from the lights ----------------------------------------------------
 
 -- | The lowest and highest a number can be. With a time, knobs are where they are now; without, anywhere they go.
-range :: Knobs -> Maybe Double -> Number -> Range
-range knobs now n = case n of
+range :: Knobs -> (Wire -> Range) -> Maybe Double -> Number -> Range
+range knobs kept now n = case n of
   Const v -> (v, v)
   Time -> maybe anything (\t -> (t, t)) now
   Knob name v ends -> maybe ends (const (let a = Map.findWithDefault v name knobs in (a, a))) now
@@ -121,7 +137,8 @@ range knobs now n = case n of
   Beside _ _ _ _ -> (0, 1)
   Each _ field | field `elem` [X, Y] -> (-1, 1)
                | otherwise -> (0, 1)
-  Sum rule xs -> within rule (map (range knobs now) xs)
+  Sum rule xs -> within rule (map (range knobs kept now) xs)
+  Kept w _ -> kept w
 
 -- | Circles can be found from a light if they sit on a grid's cells and there's a limit to how wide they get.
 near :: How -> Point -> Double -> (Wire -> Maybe (Int, Int)) -> Maybe Near
@@ -149,4 +166,6 @@ work points v = case v of
 
 -- | The widest each stamp node can ever get, wherever its knobs go: known before the patch runs.
 worst :: Nodes -> [(Wire, Double)]
-worst nodes = [ (w, snd (range Map.empty Nothing r)) | (w, Node _ (Stamp _ _ r _)) <- Map.toList nodes ]
+worst nodes = [ (w, snd (widest r)) | (w, Node _ (Stamp _ _ r _)) <- Map.toList nodes ]
+  where widest = range Map.empty (\w -> Map.findWithDefault anything w ranges) Nothing
+        ranges = Map.fromDistinctAscList [ (w, widest n) | (w, Node _ (Keep n)) <- Map.toAscList nodes ]

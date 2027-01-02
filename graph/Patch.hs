@@ -1,15 +1,16 @@
-{-# LANGUAGE DataKinds, FlexibleContexts, FlexibleInstances, GADTs, MultiParamTypeClasses, NoFieldSelectors, OverloadedRecordDot, RankNTypes, UndecidableInstances #-}
+{-# LANGUAGE DataKinds, DuplicateRecordFields, FlexibleContexts, FlexibleInstances, GADTs, MultiParamTypeClasses, NoFieldSelectors, OverloadedRecordDot, RankNTypes, UndecidableInstances #-}
 -- | The language patches are written in. Each line of a patch makes a node, and the name it's given is the wire.
 -- The kinds of wire are types, so a wire can't go into the wrong kind of socket.
 module Patch
   ( -- * Wires
     Number, Grid, Shape, Lights, Colour (..), Point (..)
     -- * Numbers
-  , time, knob, wave, quantise, clamp, root, palette, grey
+  , time, knob, wave, quantise, clamp, root, larger, smaller, palette, grey
     -- * Grids: a width, a height, and a colour in each cell
   , cells, fill, nearby, diffuse, draw, trail, loop, lighten, dim
     -- * Shapes: no pixels
   , stamp, circle, away, edge, fading, Overlap (..)
+  , figure, painted, Path (..), Region (..)
     -- * Lights
   , place, turned, look, over
     -- * Building the graph
@@ -23,6 +24,8 @@ import GHC.Records (HasField (..))
 import Graph hiding (Op (..))
 import Graph (Op)
 import qualified Graph as Op (Op (..))
+import Region (Path (..), Ready (..), Region (..), away, smaller)
+import qualified Region
 
 newtype Grid = Grid Wire
 newtype Shape = Shape Wire
@@ -44,6 +47,8 @@ data Patch a
   | a ~ Grid => Dim Number Grid
   | a ~ Shape => Stamp { at :: Point, size :: Number, paint :: Point -> Colour, overlap :: Overlap }
   | a ~ Shape => Circle { at :: Point, size :: Number, colour :: Colour, overlap :: Overlap }
+  | a ~ Shape => Figure { region :: Region, colour :: Colour, feather :: Number, overlap :: Overlap }
+  | a ~ Shape => Painted { region :: Region, paint :: Point -> Colour, feather :: Number, overlap :: Overlap }
   | a ~ Point => Place
   | a ~ Lights => Look Point Wire
   | a ~ Lights => Over Lights Lights
@@ -128,16 +133,22 @@ circle :: Takes (Point -> Number -> Colour -> Patch Shape) Shape
 circle = form Circle { at = Point 0 0, size = 0.2, colour = grey 1, overlap = OnTop }
               (\at size colour -> Circle { at = at, size = size, colour = colour, overlap = OnTop })
 
--- | How far from the middle.
-away :: Point -> Number
-away p = root (p.x * p.x + p.y * p.y)
-
 -- | Solid in the middle, and gone by 1.
 edge :: Number -> Number
 edge d = clamp 0 1 (4 * (1 - d))
 
 fading :: Colour -> Number -> Colour
 fading c k = Colour c.red c.green c.blue (c.cover * k)
+
+-- | A region in one colour. Its edge is hard, unless you give it a `feather`: how wide a band the edge fades out over.
+figure :: Takes (Region -> Colour -> Patch Shape) Shape
+figure = form Figure { region = missing "figure needs a region", colour = grey 1, feather = 0, overlap = OnTop }
+              (\region colour -> Figure { region = region, colour = colour, feather = 0, overlap = OnTop })
+
+-- | A region with a colour for each place in it. Your function gets the place on the canvas.
+painted :: Takes (Region -> (Point -> Colour) -> Patch Shape) Shape
+painted = form Painted { region = missing "painted needs a region", paint = const (grey 1), feather = 0, overlap = OnTop }
+               (\region paint -> Painted { region = region, paint = paint, feather = 0, overlap = OnTop })
 
 -- Lights ---------------------------------------------------------------------------------
 
@@ -188,6 +199,21 @@ make p = case p of
   Dim k (Grid g) -> Grid <$> node "dim" (Op.Dim k g)
   Stamp at size paint overlap -> Shape <$> node "stamp" (Op.Stamp overlap at size (paint inside))
   Circle at size c overlap -> Shape <$> node "circle" (Op.Stamp overlap at size (c `fading` edge (away inside)))
+  Figure region c soft overlap -> make (Painted region (const c) soft overlap)
+  Painted region paint soft overlap -> do
+    row <- node "cells" (Op.Cells Region.pieces 1)
+    line <- Region.piece hold region (Each row X)
+    r <- Region.ready hold region
+    let ink = paint inside
+    case line of
+      -- One curve on its own is a row of short lines, each a stamp. The brightest wins, so see-through ones don't add up.
+      Just short | all (null . sources) [r.centre.x, r.centre.y, r.radius, soft, ink.red, ink.green, ink.blue, ink.cover] ->
+        make (Painted short paint soft Brightest)
+      _ -> do
+        m <- Point <$> hold r.centre.x <*> hold r.centre.y
+        size <- hold (r.radius + soft / 2)
+        let p = Point (m.x + size * inside.x) (m.y + size * inside.y)
+        Shape <$> node "figure" (Op.Stamp overlap m size (paint p `fading` clamp 0 1 (0.5 + r.inside p / larger 0.001 soft)))
   Place -> (\w -> Point (Each w X) (Each w Y)) <$> node "place" Op.Place
   Look from seen -> Lights <$> node "look" (Op.Look from seen)
   Over (Lights a) (Lights b) -> Lights <$> node "over" (Op.Over a b)
@@ -195,6 +221,12 @@ make p = case p of
     inside = Point (Inside X) (Inside Y)
     square far = [ (i, j) | j <- [-far .. far], i <- [-far .. far] ]
     beside g i j = Colour (Beside g i j Red) (Beside g i j Green) (Beside g i j Blue) 1
+
+-- | Makes a number a node, so that it's written and worked out once however often it's used.
+hold :: Number -> State Nodes Number
+hold n = case n of
+  Sum _ _ -> (\w -> Kept w (sources n)) <$> node "number" (Op.Keep n)
+  _ -> pure n
 
 node :: String -> Op -> State Nodes Wire
 node title op = do

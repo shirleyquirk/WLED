@@ -102,13 +102,17 @@ wiresOf op = case op of
   Place -> []
   Look (Point x y) s -> s : concatMap number [x, y]
   Over a b -> [a, b]
+  Keep n -> number n
   where
     colour (Colour r g b a) = concatMap number [r, g, b, a]
-    number n = case n of { Each w _ -> [w]; Beside w _ _ _ -> [w]; Sum _ ns -> concatMap number ns; _ -> [] }
+    number n = case n of { Each w _ -> [w]; Beside w _ _ _ -> [w]; Sum _ ns -> concatMap number ns; Kept w _ -> [w]; _ -> [] }
 
 type Write = StateT Writing (Either String)
 
 writeNode :: Wire -> Op -> Write ()
+writeNode w (Keep n) = number n >>= \case
+  Of i -> modify (\s -> s { wires = Map.insert w i s.wires })
+  _ -> pure ()
 writeNode w op = do
   step <- case op of
     Cells wide high -> pure (Step (codeOf "cells") [Whole wide, Whole high])
@@ -125,10 +129,20 @@ writeNode w op = do
   i <- add step
   modify (\s -> s { wires = Map.insert w i s.wires })
   where
-    wire g = gets (\s -> Of (s.wires Map.! g))
     colour (Colour r g b a) = mapM number [r, g, b, a]
-    add step = state (\s -> let i = length s.made in (i, s { made = step : s.made }))
-    number n = do
+
+wire :: Wire -> Write Held
+wire g = gets (\s -> Of (s.wires Map.! g))
+
+add :: Step -> Write Int
+add step = state (\s -> let i = length s.made in (i, s { made = step : s.made }))
+
+number :: Number -> Write Held
+number whole = case whole of
+  Kept w _ -> wire w
+  _ -> sums whole
+  where
+    sums n = do
       step <- case n of
         Const v -> (\v' -> Step (codeOf "const") [v']) <$> real v
         Time -> pure (Step (codeOf "time") [])
@@ -136,6 +150,7 @@ writeNode w op = do
         Each g part -> (\g' -> Step (codeOf "each") [g', field part]) <$> wire g
         Beside g across up part -> (\g' -> Step (codeOf "beside") [g', Whole across, Whole up, field part]) <$> wire g
         Inside part -> pure (Step (codeOf "inside") [field part])
+        Kept {} -> error "a kept number isn't a step"
         Sum rule ns -> do
           ns' <- mapM number ns
           (name, extra) <- case rule of
@@ -320,7 +335,7 @@ rebuild patch = do
             maybe (pure ()) (\m -> unless (m == what) (bad ("it needs one number for each of " ++ show what ++ ", and got " ++ show m))) s.many
             pure s
           plain s = when s.isBeside (bad "only fill can look at the cells round one")
-          aNumber n s = pure (Map.insert i (n, s) numbers, sizes, nodes)
+          aNumber n s = pure (Map.insert i (Kept i (sources n), s) numbers, sizes, Map.insert i Node { title = name, op = Keep n } nodes)
           aNode m op = pure (numbers, maybe sizes (\m' -> Map.insert i m' sizes) m, Map.insert i Node { title = name, op = op } nodes)
           flat = Spread { many = Nothing, isInside = False, isBeside = False }
           sum' rule js = together js >>= aNumber (Sum rule (map number js))
