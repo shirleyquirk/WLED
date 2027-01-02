@@ -1,16 +1,16 @@
-{-# LANGUAGE DataKinds, FlexibleContexts, FlexibleInstances, GADTs, MultiParamTypeClasses, NoFieldSelectors, OverloadedRecordDot, RankNTypes, UndecidableInstances #-}
+{-# LANGUAGE DataKinds, DuplicateRecordFields, FlexibleContexts, FlexibleInstances, GADTs, MultiParamTypeClasses, NoFieldSelectors, OverloadedRecordDot, RankNTypes, UndecidableInstances #-}
 -- | The language patches are written in. Each line of a patch makes a node, and the name it's given is the wire.
 -- The kinds of wire are types, so a wire can't go into the wrong kind of socket.
 module Patch
   ( -- * Wires
     Number, Grid, Shape, Lights, Colour (..), Point (..)
     -- * Numbers
-  , time, knob, wave, quantise, clamp, root, larger, smaller, angle, palette, grey
+  , time, knob, wave, quantise, clamp, root, larger, smaller, palette, grey
     -- * Grids: a width, a height, and a colour in each cell
   , cells, fill, nearby, diffuse, draw, trail, loop, lighten, dim
     -- * Shapes: no pixels
   , stamp, circle, away, edge, fading, Overlap (..)
-  , figure, Outline (..), Spot (..)
+  , figure, painted, Path (..), Region (..)
     -- * Lights
   , place, turned, look, over
     -- * Building the graph
@@ -24,6 +24,8 @@ import GHC.Records (HasField (..))
 import Graph hiding (Op (..))
 import Graph (Op)
 import qualified Graph as Op (Op (..))
+import Region (Path (..), Ready (..), Region (..), away, smaller)
+import qualified Region
 
 newtype Grid = Grid Wire
 newtype Shape = Shape Wire
@@ -45,7 +47,8 @@ data Patch a
   | a ~ Grid => Dim Number Grid
   | a ~ Shape => Stamp { at :: Point, size :: Number, paint :: Point -> Colour, overlap :: Overlap }
   | a ~ Shape => Circle { at :: Point, size :: Number, colour :: Colour, overlap :: Overlap }
-  | a ~ Shape => Figure { outline :: Outline, ink :: Spot -> Colour, soft :: Number, overlap :: Overlap }
+  | a ~ Shape => Figure { region :: Region, colour :: Colour, feather :: Number, overlap :: Overlap }
+  | a ~ Shape => Painted { region :: Region, paint :: Point -> Colour, feather :: Number, overlap :: Overlap }
   | a ~ Point => Place
   | a ~ Lights => Look Point Wire
   | a ~ Lights => Over Lights Lights
@@ -130,10 +133,6 @@ circle :: Takes (Point -> Number -> Colour -> Patch Shape) Shape
 circle = form Circle { at = Point 0 0, size = 0.2, colour = grey 1, overlap = OnTop }
               (\at size colour -> Circle { at = at, size = size, colour = colour, overlap = OnTop })
 
--- | How far from the middle.
-away :: Point -> Number
-away p = root (p.x * p.x + p.y * p.y)
-
 -- | Solid in the middle, and gone by 1.
 edge :: Number -> Number
 edge d = clamp 0 1 (4 * (1 - d))
@@ -141,78 +140,15 @@ edge d = clamp 0 1 (4 * (1 - d))
 fading :: Colour -> Number -> Colour
 fading c k = Colour c.red c.green c.blue (c.cover * k)
 
--- Outlines -------------------------------------------------------------------------------
+-- | A region in one colour. Its edge is hard, unless you give it a `feather`: how wide a band the edge fades out over.
+figure :: Takes (Region -> Colour -> Patch Shape) Shape
+figure = form Figure { region = missing "figure needs a region", colour = grey 1, feather = 0, overlap = OnTop }
+              (\region colour -> Figure { region = region, colour = colour, feather = 0, overlap = OnTop })
 
--- | Where a shape is, without its colour. Any number in one can come from a grid's cells, which makes one for each cell.
--- Each works out the box it fits in, so nobody has to say how far it goes.
-data Outline
-  = Line { from, to :: Point }
-  | Bezier { from, bend, to :: Point }                 -- ^ leaves towards `bend`, and doesn't go through it
-  | Disc { middle :: Point, radius :: Number }
-  | Box { middle :: Point, across, up :: Number }      -- ^ how wide and high, from side to side
-  | Stroke { width :: Number, path :: Outline }        -- ^ a band along the edge. A line or a bezier is nothing but edge
-  | Join Outline Outline                               -- ^ in either
-  | Cut Outline Outline                                -- ^ in the first, and not the second
-  | Both Outline Outline                               -- ^ in both
-
--- | What `ink` is told about the place it colours.
-data Spot = Spot
-  { point :: Point      -- ^ where it is on the canvas
-  , along :: Number     -- ^ how far along the line, from 0 to 1. Round a disc or a box, from its right, going up
-  , depth :: Number }   -- ^ how far in from the edge. Below 0 is outside
-
--- | A shape from its outline. Its edge fades out over `soft`.
-figure :: Takes (Outline -> (Spot -> Colour) -> Patch Shape) Shape
-figure = form Figure { outline = missing "figure needs an outline", ink = const (grey 1), soft = 0.03, overlap = OnTop }
-              (\outline ink -> Figure { outline = outline, ink = ink, soft = 0.03, overlap = OnTop })
-
--- | How deep inside an outline a point is, and how far along.
-inOutline :: Outline -> Point -> Spot
-inOutline o p = case o of
-  Line a b ->
-    let (d, q) = (b `minus` a, p `minus` a)
-        t = clamp 0 1 ((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y))
-    in Spot p t (negate (away (Point (q.x - t * d.x) (q.y - t * d.y))))
-  Bezier a b c ->
-    let t = nearest p (a, b, c)
-        on f = f a * (1 - t) * (1 - t) + f b * 2 * t * (1 - t) + f c * t * t
-    in Spot p t (negate (away (p `minus` Point (on (.x)) (on (.y)))))
-  Disc m r -> let q = p `minus` m in Spot p (angle q.x q.y) (r - away q)
-  Box m w h ->
-    let q = p `minus` m
-        (u, v) = (abs q.x - w / 2, abs q.y - h / 2)
-    in Spot p (angle q.x q.y) (negate (away (Point (larger 0 u) (larger 0 v)) + smaller 0 (larger u v)))
-  Stroke w path -> let s = inOutline path p in s { depth = w / 2 - abs s.depth }
-  Join a b ->
-    let (s, r) = (inOutline a p, inOutline b p)
-        first = 0.5 + 0.5 * signum (s.depth - r.depth)
-    in Spot p (r.along + first * (s.along - r.along)) (larger s.depth r.depth)
-  Cut a b -> let (s, r) = (inOutline a p, inOutline b p) in s { depth = smaller s.depth (negate r.depth) }
-  Both a b -> let (s, r) = (inOutline a p, inOutline b p) in s { depth = smaller s.depth r.depth }
-
--- | The lowest and highest corners of a box that an outline fits in.
-corners :: Outline -> (Point, Point)
-corners o = case o of
-  Line a b -> (least a b, most a b)
-  Bezier a b c -> (least a (least b c), most a (most b c))
-  Disc m r -> grown r (m, m)
-  Box m w h -> (Point (m.x - w / 2) (m.y - h / 2), Point (m.x + w / 2) (m.y + h / 2))
-  Stroke w path -> grown (w / 2) (corners path)
-  Join a b -> let { (l, h) = corners a; (l', h') = corners b } in (least l l', most h h')
-  Cut a _ -> corners a
-  Both a b -> let { (l, h) = corners a; (l', h') = corners b } in (most l l', least h h')
-  where
-    least a b = Point (smaller a.x b.x) (smaller a.y b.y)
-    most a b = Point (larger a.x b.x) (larger a.y b.y)
-
-grown :: Number -> (Point, Point) -> (Point, Point)
-grown k (l, h) = (Point (l.x - k) (l.y - k), Point (h.x + k) (h.y + k))
-
-minus :: Point -> Point -> Point
-minus a b = Point (a.x - b.x) (a.y - b.y)
-
-smaller :: Number -> Number -> Number
-smaller a b = negate (larger (negate a) (negate b))
+-- | A region with a colour for each place in it. Your function gets the place on the canvas.
+painted :: Takes (Region -> (Point -> Colour) -> Patch Shape) Shape
+painted = form Painted { region = missing "painted needs a region", paint = const (grey 1), feather = 0, overlap = OnTop }
+               (\region paint -> Painted { region = region, paint = paint, feather = 0, overlap = OnTop })
 
 -- Lights ---------------------------------------------------------------------------------
 
@@ -261,13 +197,23 @@ make p = case p of
     pure (Grid out)
   Lighten (Grid a) (Grid b) -> Grid <$> node "lighten" (Op.Lighten a b)
   Dim k (Grid g) -> Grid <$> node "dim" (Op.Dim k g)
-  Stamp at size paint overlap -> Shape <$> node "stamp" (Op.Stamp overlap Round at size size (paint inside))
-  Circle at size c overlap -> Shape <$> node "circle" (Op.Stamp overlap Round at size size (c `fading` edge (away inside)))
-  Figure o ink soft overlap ->
-    let (l, h) = grown (soft / 2) (corners o)
-        (m, halfWide, halfHigh) = (Point ((l.x + h.x) / 2) ((l.y + h.y) / 2), (h.x - l.x) / 2, (h.y - l.y) / 2)
-        spot = inOutline o (Point (m.x + halfWide * inside.x) (m.y + halfHigh * inside.y))
-    in Shape <$> node "figure" (Op.Stamp overlap Square m halfWide halfHigh (ink spot `fading` clamp 0 1 (0.5 + spot.depth / soft)))
+  Stamp at size paint overlap -> Shape <$> node "stamp" (Op.Stamp overlap at size (paint inside))
+  Circle at size c overlap -> Shape <$> node "circle" (Op.Stamp overlap at size (c `fading` edge (away inside)))
+  Figure region c soft overlap -> make (Painted region (const c) soft overlap)
+  Painted region paint soft overlap -> do
+    row <- node "cells" (Op.Cells Region.pieces 1)
+    line <- Region.piece hold region (Each row X)
+    r <- Region.ready hold region
+    let ink = paint inside
+    case line of
+      -- One curve on its own is a row of short lines, each a stamp. The brightest wins, so see-through ones don't add up.
+      Just short | all (null . sources) [r.about.x, r.about.y, r.far, soft, ink.red, ink.green, ink.blue, ink.cover] ->
+        make (Painted short paint soft Brightest)
+      _ -> do
+        m <- Point <$> hold r.about.x <*> hold r.about.y
+        size <- hold (r.far + soft / 2)
+        let p = Point (m.x + size * inside.x) (m.y + size * inside.y)
+        Shape <$> node "figure" (Op.Stamp overlap m size (paint p `fading` clamp 0 1 (0.5 + r.inside p / larger 0.0001 soft)))
   Place -> (\w -> Point (Each w X) (Each w Y)) <$> node "place" Op.Place
   Look from seen -> Lights <$> node "look" (Op.Look from seen)
   Over (Lights a) (Lights b) -> Lights <$> node "over" (Op.Over a b)
@@ -275,6 +221,12 @@ make p = case p of
     inside = Point (Inside X) (Inside Y)
     square far = [ (i, j) | j <- [-far .. far], i <- [-far .. far] ]
     beside g i j = Colour (Beside g i j Red) (Beside g i j Green) (Beside g i j Blue) 1
+
+-- | Makes a number a node, so that it's written and worked out once however often it's used.
+hold :: Number -> State Nodes Number
+hold n = case n of
+  Sum _ _ -> (\w -> Kept w (sources n)) <$> node "number" (Op.Keep n)
+  _ -> pure n
 
 node :: String -> Op -> State Nodes Wire
 node title op = do

@@ -5,7 +5,7 @@ from pathlib import Path
 
 here = Path(__file__).resolve().parent
 graph, out, mhs = here.parent, here / "build", here / "microhs"
-EXAMPLES = ["spots", "ball", "oneDot", "sway", "twoDots", "manyDots", "spin", "ring", "blurred", "comet", "flowers"]
+EXAMPLES = ["spots", "ball", "oneDot", "sway", "twoDots", "manyDots", "spin", "ring", "blurred", "comet", "runner", "rings", "glass", "holes", "flowers"]
 
 
 def run(*command, cwd=here, **env):
@@ -16,12 +16,12 @@ def compiler_package():
     """The language, compiled, so that an edit only has to compile the patch."""
     code = out / "language"
     shutil.copytree(here / "lib", code, dirs_exist_ok=True)
-    for name in ["Graph", "Patch", "Format"]:
+    for name in ["Graph", "Region", "Patch", "Format"]:
         text = (graph / f"{name}.hs").read_text()
         # MicroHs gives getField the field's name as well.
         (code / f"{name}.hs").write_text(re.sub(r"where getField ", "where getField _ ", text))
     mhs_run = [mhs / "bin/mhs", "-i", "-i.", f"-a{mhs / 'base'}"]
-    run(*mhs_run, "-Planguage-1", "-olanguage-1.pkg", "Graph", "Patch", "Format", cwd=code, MHSDIR=str(mhs))
+    run(*mhs_run, "-Planguage-1", "-olanguage-1.pkg", "Graph", "Region", "Patch", "Format", cwd=code, MHSDIR=str(mhs))
     run(mhs / "bin/mhs", "-Q", "language-1.pkg", out / "package", cwd=code, MHSDIR=str(mhs))
     return {str(p.relative_to(out / "package")): p for p in (out / "package").rglob("*") if p.is_file()}
 
@@ -46,7 +46,7 @@ def examples():
             if named := re.search(r"^(\w+) ::", piece, re.M):
                 pieces[named[1]] = piece.strip()
     def text(name):
-        helpers = [h for h in ["sunset", "average"] if re.search(rf"\b{h}\b", pieces[name])]
+        helpers = [h for h in ["sunset", "average", "arch"] if re.search(rf"\b{h}\b", pieces[name])]
         return "\n\n".join(pieces[n] for n in [name, *helpers]) + "\n"
     return {name: text(name) for name in EXAMPLES}
 

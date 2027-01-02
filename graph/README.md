@@ -14,6 +14,7 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `Guide.hs` | **Start here to write patches.** Small examples, one idea each |
 | `Patches.hs` | The two patches above, and two more for the checks |
 | `Patch.hs` | The language: every node, and how a patch becomes a graph |
+| `Region.hs` | Paths, and the regions that strokes and fills cover. It turns them into sums |
 | `Graph.hs` | The graph: numbered nodes, and the sums between them |
 | `Meaning.hs` | What a graph looks like, and how much work it is |
 | `Format.hs`, `format.md` | The graph as bytes, for sending to a board: the code, and what each byte means |
@@ -48,7 +49,8 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
     make player                  # makes what the test compares with
     node page/test.js
 
-- **The text is compiled in the page,** by MicroHs 0.18.6. All 12 patches in `Guide.hs` give the same bytes as with GHC. An edit
+- **The text is compiled in the page,** by MicroHs 0.18.6. Patches come out the same size as with GHC, except that `runner` is 1 byte longer and `glass` 2. The reason
+  isn't known. An edit
   takes about 2 seconds in Chromium on a computer. The language is compiled beforehand; only the patch is compiled there.
 - **The lights come from `player.nim`,** the code for the board, built for WebAssembly. `page/libc` has the few C functions
   it needs.
@@ -72,6 +74,14 @@ takes 2.5 cycles, which is a guess.
 | `spots` | 1,272 | 901 | 39 |
 | `blurred` | 1,858 | 1,200 | 57 |
 | `flowers` | 2,206 | 1,478 | 44 |
+| `runner` | 428 | | 52 |
+| `rings` | 594 | | 33 |
+| `holes` | 1,022 | | 36 |
+| `glass` | 2,630 | | 66 |
+| `curves` | 16,265 | | 104 |
+
+`curves` has a bezier for each of 9 cells, and is four times too slow. A curve for each cell needs a stroke of its own on the
+board. One curve on its own is a row of 16 stamps, each a short line.
 
 Runtime checks are on. The emulator counts instructions, not time, and nothing here has run on a real board.
 

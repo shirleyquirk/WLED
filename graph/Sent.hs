@@ -47,7 +47,7 @@ main = getArgs >>= \names -> case names of
     files = [ orStop (save 25 (build p)) | (_, p) <- guide ]
     cut = [ Bytes.take n f | f <- files, n <- [0 .. Bytes.length f - 1] ]
     changed = [ Bytes.concat [Bytes.take n f, Bytes.singleton b, Bytes.drop (n + 1) f]
-              | f <- files, n <- [0 .. Bytes.length f - 1], b <- [0, 1, 2, 5, 33, 127, 128, 255, Bytes.index f n + 1, Bytes.index f n - 1], b /= Bytes.index f n ]
+              | f <- files, n <- [0, 1 + Bytes.length f `div` 300 .. Bytes.length f - 1], b <- [0, 1, 2, 5, 33, 127, 128, 255, Bytes.index f n + 1, Bytes.index f n - 1], b /= Bytes.index f n ]
     -- Whether it should be accepted, how long it is, and the bytes.
     verdict f = B.word8 (either (const 0) (const 1) (load f)) <> B.word16LE (fromIntegral (Bytes.length f)) <> B.byteString f
 

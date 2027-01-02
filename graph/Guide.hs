@@ -1,4 +1,4 @@
-{-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE DuplicateRecordFields, OverloadedRecordDot #-}
 -- | The examples in the guide to writing patches. `make picture of=oneDot` draws one.
 module Guide (guide) where
 
@@ -12,7 +12,7 @@ guide =
   [ ("mine", mine)
   , ("oneDot", oneDot), ("sway", sway), ("twoDots", twoDots), ("manyDots", manyDots), ("spin", spin)
   , ("ring", ring), ("blurred", blurred), ("comet", comet)
-  , ("curve", curve), ("rings", rings), ("gauge", gauge), ("beads", beads)
+  , ("runner", runner), ("rings", rings), ("glass", glass), ("curves", curves), ("holes", holes)
   , ("spots", spots), ("ball", ball), ("flowers", flowers) ]
 
 -- | Yours to change.
@@ -89,40 +89,55 @@ comet = do
   lights <- place
   look lights tail
 
--- | A light running along a bezier.
-curve :: Patch Lights
-curve = do
-  line   <- figure { outline = Stroke { width = 0.16, path = Bezier { from = Point (-0.7) (-0.6), bend = Point (wave (time / 4)) 1.2, to = Point 0.7 (-0.6) } }
-                   , ink = \spot -> palette sunset (0.5 + 0.5 * wave (spot.along - time / 2)) }
+-- | A light running back and forth along a curve.
+runner :: Patch Lights
+runner = do
+  light  <- figure { region = Stroke { width = 0.1, path = Trim { start = spot - 0.1, end = spot + 0.1, path = arch } }
+                   , colour = Colour 1 0.4 0 1 }
   lights <- place
-  look lights line
+  look lights light
+  where spot = 0.5 + 0.4 * wave (time / 8)
 
--- | A ring for each cell.
+arch :: Path
+arch = Bezier { from = Point (-0.7) (-0.6), bend = Point 0 1.2, to = Point 0.7 (-0.6) }
+
+-- | A ring for each cell, with soft edges.
 rings :: Patch Lights
 rings = do
   canvas <- cells { wide = 4, high = 4 }
   let p = canvas.position
-  shape  <- figure { outline = Stroke { width = 0.06, path = Disc { middle = p, radius = 0.15 + 0.06 * wave (p.x + time / 3) } }
-                   , ink = \_ -> palette sunset (0.5 + 0.5 * p.y) }
+  shape  <- figure { region = Stroke { width = 0.06, path = Round { middle = p, radius = 0.15 } }
+                   , colour = palette sunset (0.5 + 0.5 * p.y)
+                   , feather = 0.03 }
   lights <- place
   look lights shape
 
--- | A box with a hole in it.
-gauge :: Patch Lights
-gauge = do
-  shape  <- figure { outline = Cut (Box { middle = Point 0 0, across = 1.4, up = 0.7 }) (Disc { middle = Point (0.4 * wave (time / 4)) 0, radius = 0.25 })
-                   , ink = \spot -> palette sunset (0.5 + 0.5 * spot.point.x) }
+-- | A wide see-through curve over a disc.
+glass :: Patch Lights
+glass = do
+  curve  <- figure { region = Stroke { width = 0.3, path = arch }, colour = Colour 0 0.4 1 0.5, feather = 0.05 }
+  disc   <- figure { region = Disc { middle = Point 0 0, radius = 0.5 }, colour = Colour 1 0.3 0 1 }
+  lights <- place
+  front  <- look lights curve
+  back   <- look lights disc
+  front `over` back
+
+-- | A small curve for each cell.
+curves :: Patch Lights
+curves = do
+  canvas <- cells { wide = 3, high = 3 }
+  let p = canvas.position
+      shift x y = Point (p.x + x) (p.y + y)
+  shape  <- figure { region = Stroke { width = 0.08, path = Bezier { from = shift (-0.2) (-0.1), bend = shift 0 0.4, to = shift 0.2 (-0.1) } }
+                   , colour = palette sunset (0.5 + 0.5 * p.y) }
   lights <- place
   look lights shape
 
--- | The same curve as a row of 32 dots, with no outlines.
-beads :: Patch Lights
-beads = do
-  row    <- cells { wide = 32, high = 1 }
-  let t = 0.5 + 0.5 * row.position.x
-      on a b c = a * (1 - t) * (1 - t) + b * 2 * t * (1 - t) + c * t * t
-  dots   <- circle { at = Point (on (-0.7) (wave (time / 4)) 0.7) (on (-0.6) 1.2 (-0.6))
-                   , size = 0.1
-                   , colour = palette sunset (0.5 + 0.5 * wave (t - time / 2)) }
+-- | A box with a hole that moves, coloured from left to right.
+holes :: Patch Lights
+holes = do
+  shape  <- painted { region = Cut Box { middle = Point 0 0, across = 1.4, up = 0.7 }
+                                   Disc { middle = Point (0.4 * wave (time / 4)) 0, radius = 0.25 }
+                    , paint = \p -> palette sunset (0.5 + 0.5 * p.x) }
   lights <- place
-  look lights dots
+  look lights shape
