@@ -108,7 +108,7 @@ snake = do
 -- | A hoop that tips towards you and away.
 hoop :: Patch Lights
 hoop = do
-  shape  <- figure { region = Stroke { width = 0.15, path = Ellipse { middle = Point 0 0, across = 1.5, up = 1 + 0.5 * wave (time / 6) } }
+  shape  <- figure { region = Stroke { width = 0.15, path = Ellipse { centre = Point 0 0, width = 1.5, height = 1 + 0.5 * wave (time / 6) } }
                    , colour = Colour 0.1 0.6 1 1
                    , feather = 0.05 }
   lights <- place
@@ -122,7 +122,7 @@ rings :: Patch Lights
 rings = do
   canvas <- cells { wide = 4, high = 4 }
   let p = canvas.position
-  shape  <- figure { region = Stroke { width = 0.06, path = Ellipse { middle = p, across = 0.3, up = 0.3 } }
+  shape  <- figure { region = Stroke { width = 0.06, path = Ellipse { centre = p, width = 0.3, height = 0.3 } }
                    , colour = palette sunset (0.5 + 0.5 * p.y)
                    , feather = 0.03 }
   lights <- place
@@ -132,7 +132,7 @@ rings = do
 glass :: Patch Lights
 glass = do
   curve  <- figure { region = Stroke { width = 0.3, path = arch }, colour = Colour 0 0.4 1 0.5, feather = 0.05 }
-  disc   <- figure { region = Filled { path = Ellipse { middle = Point 0 0, across = 1, up = 1 } }, colour = Colour 1 0.3 0 1 }
+  disc   <- figure { region = Filled { path = Ellipse { centre = Point 0 0, width = 1, height = 1 } }, colour = Colour 1 0.3 0 1 }
   lights <- place
   front  <- look lights curve
   back   <- look lights disc
@@ -152,8 +152,8 @@ curves = do
 -- | A box with a hole that moves, coloured from left to right.
 holes :: Patch Lights
 holes = do
-  shape  <- painted { region = Cut Box { middle = Point 0 0, across = 1.4, up = 0.7 }
-                                   Filled { path = Ellipse { middle = Point (0.4 * wave (time / 4)) 0, across = 0.5, up = 0.5 } }
+  shape  <- painted { region = Cut Box { centre = Point 0 0, width = 1.4, height = 0.7 }
+                                   Filled { path = Ellipse { centre = Point (0.4 * wave (time / 4)) 0, width = 0.5, height = 0.5 } }
                     , paint = \p -> palette sunset (0.5 + 0.5 * p.x) }
   lights <- place
   look lights shape

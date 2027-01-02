@@ -207,11 +207,11 @@ make p = case p of
     let ink = paint inside
     case line of
       -- One curve on its own is a row of short lines, each a stamp. The brightest wins, so see-through ones don't add up.
-      Just short | all (null . sources) [r.about.x, r.about.y, r.far, soft, ink.red, ink.green, ink.blue, ink.cover] ->
+      Just short | all (null . sources) [r.centre.x, r.centre.y, r.radius, soft, ink.red, ink.green, ink.blue, ink.cover] ->
         make (Painted short paint soft Brightest)
       _ -> do
-        m <- Point <$> hold r.about.x <*> hold r.about.y
-        size <- hold (r.far + soft / 2)
+        m <- Point <$> hold r.centre.x <*> hold r.centre.y
+        size <- hold (r.radius + soft / 2)
         let p = Point (m.x + size * inside.x) (m.y + size * inside.y)
         Shape <$> node "figure" (Op.Stamp overlap m size (paint p `fading` clamp 0 1 (0.5 + r.inside p / larger 0.001 soft)))
   Place -> (\w -> Point (Each w X) (Each w Y)) <$> node "place" Op.Place
