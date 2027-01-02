@@ -105,10 +105,10 @@ snake = do
   look lights curve
   where sway = wave (time / 6)
 
--- | A quarter of a circle, going round.
+-- | A quarter of an ellipse, going round.
 sweep :: Patch Lights
 sweep = do
-  arc    <- figure { region = Stroke { width = 0.15, path = Trim { start = turn, end = turn + 0.25, path = Round { middle = Point 0 0, radius = 0.6 } } }
+  arc    <- figure { region = Stroke { width = 0.15, path = Trim { start = turn, end = turn + 0.25, path = Ellipse { middle = Point 0 0, across = 1.5, up = 0.9 } } }
                    , colour = Colour 0.1 0.6 1 1
                    , feather = 0.05 }
   lights <- place
@@ -132,7 +132,7 @@ rings :: Patch Lights
 rings = do
   canvas <- cells { wide = 4, high = 4 }
   let p = canvas.position
-  shape  <- figure { region = Stroke { width = 0.06, path = Round { middle = p, radius = 0.15 } }
+  shape  <- figure { region = Stroke { width = 0.06, path = Ellipse { middle = p, across = 0.3, up = 0.3 } }
                    , colour = palette sunset (0.5 + 0.5 * p.y)
                    , feather = 0.03 }
   lights <- place
@@ -142,7 +142,7 @@ rings = do
 glass :: Patch Lights
 glass = do
   curve  <- figure { region = Stroke { width = 0.3, path = arch }, colour = Colour 0 0.4 1 0.5, feather = 0.05 }
-  disc   <- figure { region = Disc { middle = Point 0 0, radius = 0.5 }, colour = Colour 1 0.3 0 1 }
+  disc   <- figure { region = Filled { path = Ellipse { middle = Point 0 0, across = 1, up = 1 } }, colour = Colour 1 0.3 0 1 }
   lights <- place
   front  <- look lights curve
   back   <- look lights disc
@@ -163,7 +163,7 @@ curves = do
 holes :: Patch Lights
 holes = do
   shape  <- painted { region = Cut Box { middle = Point 0 0, across = 1.4, up = 0.7 }
-                                   Disc { middle = Point (0.4 * wave (time / 4)) 0, radius = 0.25 }
+                                   Filled { path = Ellipse { middle = Point (0.4 * wave (time / 4)) 0, across = 0.5, up = 0.5 } }
                     , paint = \p -> palette sunset (0.5 + 0.5 * p.x) }
   lights <- place
   look lights shape
