@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Branch curves compared</title>
+<meta name="claude:search" content="Compares three ways for a branch of a drawn tree to follow on from its parent: sharing only direction, sharing curvature too, or sharing curvature on the main line only. Press a button and the same tree redraws in place, with a close-up of its thickest forks beside it. Green trees on a pale or dark ground.">
+<meta name="viewport" content="width=device-width">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1a14);--ink:light-dark(#12261c,#e6f2ea);--tree:light-dark(#00693e,#5fd39a);--pick:light-dark(#ffd23f,#ffd23f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;padding:24px max(16px,4vw);background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+main{max-width:1240px;margin:auto}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.05;margin:0 0 12px}
+p{max-width:65ch;margin:0 0 16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+button{font:16px system-ui,sans-serif;min-height:44px;padding:8px 16px;border:2px solid var(--ink);border-radius:6px;background:none;color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--pick);color:#12261c;border-color:var(--pick)}
+button:focus-visible{outline:3px solid var(--tree);outline-offset:2px}
+.views{display:grid;grid-template-columns:3fr 2fr;gap:24px}
+@media(max-width:620px){.views{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0}figcaption{font-size:15px}
+svg{display:block;width:100%;height:min(58vh,520px)}path{fill:var(--tree);stroke:var(--tree);stroke-width:.2}
+</style></head><body><main>
+<h1>What should a branch share with its parent?</h1>
+<p>It’s the same tree each time: only how each branch bends changes. Switch between the three and watch the long line on the left.</p>
+<div class="row" id="rules" role="group" aria-label="What a branch takes from its parent"></div>
+<div class="row" id="shapes" role="group" aria-label="Which tree"></div>
+<p id="about" aria-live="polite">Loading the trees.</p>
+<div class="views">
+<figure><svg id="whole" role="img" aria-label="The whole tree"><path/></svg><figcaption>The whole tree</figcaption></figure>
+<figure><svg id="close" role="img" aria-label="The thickest forks, enlarged" viewBox="-125 -125 145 140"><path/></svg><figcaption>The first forks on the left</figcaption></figure>
+</div></main>
+<script>
+{
+const rules = [
+  ["direction", "Direction only", "Each child sets off in the parent’s direction and bends however it needs to. This is the tree_of_life rule."],
+  ["curvature", "Curvature too", "Both children also start with the parent’s curvature. Branches hold the old bend, then swing back, so lines look lumpier."],
+  ["main line", "Curvature on the main line", "Only the left child keeps the parent’s curvature. The side branch bends freely."]];
+let trees = [], rule = "direction", shape = 0;
+const byId = id => document.getElementById(id);
+function buttons(box, choices, chosen, choose) {
+  box.replaceChildren(...choices.map(([value, label]) => {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.setAttribute("aria-pressed", value === chosen());
+    button.onclick = () => {
+      choose(value);
+      [...box.children].forEach((other, i) => other.setAttribute("aria-pressed", choices[i][0] === chosen()));
+      draw();
+    };
+    return button;
+  }));
+}
+function draw() {
+  const tree = trees.find(each => each.rule === rule && each.shape === shape);
+  const outline = tree.branches.join("");
+  for (const id of ["whole", "close"]) byId(id).firstChild.setAttribute("d", outline);
+  byId("about").textContent = rules.find(each => each[0] === rule)[2];
+  const box = byId("whole").firstChild.getBBox();
+  byId("whole").setAttribute("viewBox", [box.x - 4, box.y - 4, box.width + 8, box.height + 8].join(" "));
+}
+fetch("branches.json").then(answer => answer.json()).then(loaded => {
+  trees = loaded;
+  buttons(byId("rules"), rules, () => rule, value => rule = value);
+  buttons(byId("shapes"), [0, 1, 2].map(i => [i, `Tree ${i + 1}`]), () => shape, value => shape = value);
+  draw();
+}).catch(() => byId("about").textContent = "The trees didn’t load. Reload the page to try again.");
+}
+</script></body></html>

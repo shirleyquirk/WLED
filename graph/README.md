@@ -28,6 +28,9 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `dots.nim` | One layer of dots, several ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
 | `spirals.nim` | Spirals as straight pieces or as arcs, counted on an emulated ESP32: `animation/bench/run.sh graph/spirals.nim`, after `make build/lights.txt` |
 | `join-points.py` | How much work it is to find a curve between two points, given its heading at each |
+| `aesthetic.py` | Finds the curve between two points whose bend follows a formula, given the heading at each end, or the heading and curvature |
+| `aesthetic_check.py` | How much work that is, and how close it gets |
+| `branch_look.py`, `branch-look.html` | One tree drawn with three rules for how a branch follows its parent, and a page to compare them. The command is at the top of the first |
 | `lanes.c` | Whether four lights at a time is quicker than one. The command is at the top of the file |
 
 ## The idea
