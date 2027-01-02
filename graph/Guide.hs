@@ -12,7 +12,7 @@ guide =
   [ ("mine", mine)
   , ("oneDot", oneDot), ("sway", sway), ("twoDots", twoDots), ("manyDots", manyDots), ("spin", spin)
   , ("ring", ring), ("blurred", blurred), ("comet", comet)
-  , ("runner", runner), ("rings", rings), ("glass", glass), ("curves", curves), ("holes", holes)
+  , ("hill", hill), ("sweep", sweep), ("runner", runner), ("rings", rings), ("glass", glass), ("curves", curves), ("holes", holes)
   , ("spots", spots), ("ball", ball), ("flowers", flowers) ]
 
 -- | Yours to change.
@@ -88,6 +88,23 @@ comet = do
     lighten now faded
   lights <- place
   look lights tail
+
+-- | A curve.
+hill :: Patch Lights
+hill = do
+  curve  <- figure { region = Stroke { width = 0.1, path = arch }, colour = Colour 1 0.4 0 1 }
+  lights <- place
+  look lights curve
+
+-- | A quarter of a circle, going round.
+sweep :: Patch Lights
+sweep = do
+  arc    <- figure { region = Stroke { width = 0.15, path = Trim { start = turn, end = turn + 0.25, path = Round { middle = Point 0 0, radius = 0.6 } } }
+                   , colour = Colour 0.1 0.6 1 1
+                   , feather = 0.05 }
+  lights <- place
+  look lights arc
+  where turn = time / 4
 
 -- | A light running back and forth along a curve.
 runner :: Patch Lights

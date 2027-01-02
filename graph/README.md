@@ -49,7 +49,7 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
     make player                  # makes what the test compares with
     node page/test.js
 
-- **The text is compiled in the page,** by MicroHs 0.18.6. Patches come out the same size as with GHC, except that `runner` is 1 byte longer and `glass` 2. The reason
+- **The text is compiled in the page,** by MicroHs 0.18.6. Patches come out the same size as with GHC, except that `runner` is 1 byte longer, and `hill` and `glass` 2. The reason
   isn't known. An edit
   takes about 2 seconds in Chromium on a computer. The language is compiled beforehand; only the patch is compiled there.
 - **The lights come from `player.nim`,** the code for the board, built for WebAssembly. `page/libc` has the few C functions
@@ -74,6 +74,8 @@ takes 2.5 cycles, which is a guess.
 | `spots` | 1,272 | 901 | 39 |
 | `blurred` | 1,858 | 1,200 | 57 |
 | `flowers` | 2,206 | 1,478 | 44 |
+| `hill` | 686 | | 39 |
+| `sweep` | 967 | | 38 |
 | `runner` | 428 | | 52 |
 | `rings` | 594 | | 33 |
 | `holes` | 1,022 | | 36 |

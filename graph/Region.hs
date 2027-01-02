@@ -101,9 +101,9 @@ untrimmed hold path = case path of
   Round {} -> pure (path, Nothing)
   Trim s e inner -> untrimmed hold inner >>= \(whole, before) -> case (whole, before) of
     (Round {}, Nothing) -> do
-      middle <- hold ((s + e) / 2)
-      half <- hold (smaller 0.5 (abs (e - s) / 2))
-      pure (whole, Just (middle - half, middle + half))
+      low <- hold (smaller s e)
+      high <- hold (low + smaller 1 (abs (e - s)))
+      pure (whole, Just (low, high))
     (Round {}, Just (u, v)) -> do
       (low, high) <- ordered
       left <- (,) <$> hold (u + low * (v - u)) <*> hold (u + high * (v - u))
