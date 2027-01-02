@@ -12,7 +12,7 @@ guide =
   [ ("mine", mine)
   , ("oneDot", oneDot), ("sway", sway), ("twoDots", twoDots), ("manyDots", manyDots), ("spin", spin)
   , ("ring", ring), ("blurred", blurred), ("comet", comet)
-  , ("hill", hill), ("snake", snake), ("sweep", sweep), ("runner", runner), ("rings", rings), ("glass", glass), ("curves", curves), ("holes", holes)
+  , ("hill", hill), ("snake", snake), ("hoop", hoop), ("rings", rings), ("glass", glass), ("curves", curves), ("holes", holes)
   , ("spots", spots), ("ball", ball), ("flowers", flowers) ]
 
 -- | Yours to change.
@@ -105,24 +105,14 @@ snake = do
   look lights curve
   where sway = wave (time / 6)
 
--- | A quarter of an ellipse, going round.
-sweep :: Patch Lights
-sweep = do
-  arc    <- figure { region = Stroke { width = 0.15, path = Trim { start = turn, end = turn + 0.25, path = Ellipse { middle = Point 0 0, across = 1.5, up = 0.9 } } }
+-- | A hoop that tips towards you and away.
+hoop :: Patch Lights
+hoop = do
+  shape  <- figure { region = Stroke { width = 0.15, path = Ellipse { middle = Point 0 0, across = 1.5, up = 1 + 0.5 * wave (time / 6) } }
                    , colour = Colour 0.1 0.6 1 1
                    , feather = 0.05 }
   lights <- place
-  look lights arc
-  where turn = time / 4
-
--- | A light running back and forth along a curve.
-runner :: Patch Lights
-runner = do
-  light  <- figure { region = Stroke { width = 0.1, path = Trim { start = spot - 0.1, end = spot + 0.1, path = arch } }
-                   , colour = Colour 1 0.4 0 1 }
-  lights <- place
-  look lights light
-  where spot = 0.5 + 0.4 * wave (time / 8)
+  look lights shape
 
 arch :: Path
 arch = Bezier [Point (-0.7) (-0.6), Point 0 1.2, Point 0.7 (-0.6)]

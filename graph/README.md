@@ -78,11 +78,10 @@ takes 2.5 cycles, which is a guess.
 | `flowers` | 2,206 | 1,478 | 44 |
 | `hill` | 686 | | 39 |
 | `snake` | 705 | | 40 |
-| `sweep` | 1,492 | | 41 |
-| `runner` | 365 | | 44 |
-| `rings` | 770 | | 34 |
+| `hoop` | 1,026 | | 34 |
+| `rings` | 768 | | 34 |
 | `holes` | 1,336 | | 38 |
-| `glass` | 2,806 | | 69 |
+| `glass` | 2,808 | | 69 |
 | `curves` | 16,407 | | 104 |
 
 `curves` has a bezier for each of 9 cells, and is four times too slow. A curve for each cell needs a stroke of its own on the
