@@ -26,6 +26,7 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `Draw.hs`, `draw.py` | Turn patches into pictures |
 | `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 | `dots.nim` | One layer of dots, several ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
+| `spirals.nim` | Spirals as straight pieces or as arcs, counted on an emulated ESP32: `animation/bench/run.sh graph/spirals.nim`, after `make build/lights.txt` |
 | `lanes.c` | Whether four lights at a time is quicker than one. The command is at the top of the file |
 
 ## The idea
@@ -87,6 +88,21 @@ takes 2.5 cycles, which is a guess.
 board. One curve on its own is a row of 16 stamps, each a short line.
 
 Runtime checks are on. The emulator counts instructions, not time, and nothing here has run on a real board.
+
+## Spirals: straight pieces or arcs
+
+`spirals.nim` draws two spirals that have no formula for a place, only for which way they head at each length. Thousands of
+instructions a frame for 812 lights, walking along the curve and finding the nearest place on it for each light near it.
+Blending and colour aren't included. The stroke is 0.1 wide with a feather of 0.03, and "off" is against 1,024 straight pieces.
+
+| Pieces | Cornu, 4 turns | Worst light off, of 255 | Log, 3 turns | Worst light off, of 255 |
+|---|---|---|---|---|
+| 64 straight | 173 | 46 | 278 | 20 |
+| 128 straight | 304 | 12 | 533 | 4 |
+| 256 straight | 577 | 3 | 1,038 | 1 |
+| 32 arcs | 129 | 28 | 147 | 12 |
+| 48 arcs | 153 | 13 | 195 | 4 |
+| 64 arcs | 184 | 7 | 246 | 2 |
 
 ## Written so that it can be fast
 
