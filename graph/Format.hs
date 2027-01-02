@@ -58,11 +58,12 @@ table = Map.fromList
   , (12, ("size", Number, [one])), (13, ("sign", Number, [one])), (14, ("wave", Number, [one])), (15, ("root", Number, [one]))
   , (16, ("clamp", Number, [Fraction, Fraction, one])), (17, ("quantise", Number, [Count 2 256, one]))
   , (18, ("pick", Number, [PaletteNumber, Part [Red ..], one]))
+  , (19, ("angle", Number, [one, one])), (20, ("nearest", Number, replicate 6 one))
   , (32, ("cells", Grid, [side, side])), (33, ("fill", Grid, [Earlier [Grid], one, one, one, one]))
   , (34, ("diffuse", Grid, [Count 2 256, Earlier [Grid]])), (35, ("draw", Grid, [side, side, Earlier [Shape]]))
   , (36, ("before", Grid, [side, side, Later])), (37, ("lighten", Grid, [Earlier [Grid], Earlier [Grid]]))
   , (38, ("dim", Grid, [one, Earlier [Grid]]))
-  , (39, ("stamp", Shape, [Count 0 1, one, one, one, one, one, one, one]))
+  , (39, ("stamp", Shape, [Count 0 1, Count 0 1] ++ replicate 8 one))
   , (40, ("place", Places, [])), (41, ("look", Lights, [one, one, Earlier [Grid, Shape]]))
   , (42, ("over", Lights, [Earlier [Lights], Earlier [Lights]])) ]
   where one = Earlier [Number]
@@ -94,7 +95,7 @@ wiresOf op = case op of
   Cells _ _ -> []
   Fill g c -> g : colour c
   Diffuse _ g -> [g]
-  Stamp _ (Point x y) r c -> concatMap number [x, y, r] ++ colour c
+  Stamp _ _ (Point x y) w h c -> concatMap number [x, y, w, h] ++ colour c
   Draw _ _ s -> [s]
   Before _ _ g -> [g]
   Lighten a b -> [a, b]
@@ -118,7 +119,9 @@ writeNode w op = do
     Before wide high g -> pure (Step (codeOf "before") [Whole wide, Whole high, Of g])
     Lighten a b -> Step (codeOf "lighten") <$> mapM wire [a, b]
     Dim k g -> Step (codeOf "dim") <$> sequence [number k, wire g]
-    Stamp overlap (Point x y) r c -> (\ns c' -> Step (codeOf "stamp") (Whole (case overlap of { Brightest -> 0; OnTop -> 1 }) : ns ++ c')) <$> mapM number [x, y, r] <*> colour c
+    Stamp overlap bound (Point x y) w h c ->
+      (\ns c' -> Step (codeOf "stamp") (Whole (case overlap of { Brightest -> 0; OnTop -> 1 }) : Whole (case bound of { Round -> 0; Square -> 1 }) : ns ++ c'))
+        <$> mapM number [x, y, w, h] <*> colour c
     Place -> pure (Step (codeOf "place") [])
     Look (Point x y) s -> Step (codeOf "look") <$> sequence [number x, number y, wire s]
     Over a b -> Step (codeOf "over") <$> mapM wire [a, b]
@@ -141,6 +144,7 @@ writeNode w op = do
           (name, extra) <- case rule of
             Plus -> pure ("plus", []); Minus -> pure ("minus", []); Times -> pure ("times", []); Divide -> pure ("divide", [])
             Larger -> pure ("larger", []); Size -> pure ("size", []); Sign -> pure ("sign", []); Wave -> pure ("wave", []); Root -> pure ("root", [])
+            Angle -> pure ("angle", []); Nearest -> pure ("nearest", [])
             Clamp low high -> (,) "clamp" <$> mapM real [low, high]
             Quantise k -> pure ("quantise", [Whole k])
             Pick colours part -> (\p -> ("pick", [Whole p, field part])) <$> paletteNumber colours
@@ -346,11 +350,11 @@ rebuild patch = do
         ("lighten", [Of a, Of b]) | size a /= size b -> bad ("it mixes " ++ show (size a) ++ " with " ++ show (size b))
                                   | otherwise -> aNode (Just (size a)) (Lighten a b)
         ("dim", [Of k, Of g]) -> fits (size g) [k] >>= plain >> aNode (Just (size g)) (Dim (number k) g)
-        ("stamp", Whole o : ns) | [x, y, r, red, green, blue, cover] <- refs ns -> do
-          middle <- together [x, y, r]
+        ("stamp", Whole o : Whole b : ns) | [x, y, wide, high, red, green, blue, cover] <- refs ns -> do
+          middle <- together [x, y, wide, high]
           when middle.isInside (bad "only a stamp's colour can use a place inside it")
-          together [x, y, r, red, green, blue, cover] >>= plain
-          aNode Nothing (Stamp (if o == 0 then Brightest else OnTop) (Point (number x) (number y)) (number r) (colour [red, green, blue, cover]))
+          together [x, y, wide, high, red, green, blue, cover] >>= plain
+          aNode Nothing (Stamp (if o == 0 then Brightest else OnTop) (if b == 0 then Round else Square) (Point (number x) (number y)) (number wide) (number high) (colour [red, green, blue, cover]))
         ("place", []) -> aNode (Just PerLight) Place
         ("look", [Of x, Of y, Of s]) -> fits PerLight [x, y] >>= plain >> aNode Nothing (Look (Point (number x) (number y)) s)
         ("over", [Of a, Of b]) -> aNode Nothing (Over a b)
@@ -358,7 +362,7 @@ rebuild patch = do
         _ -> error ("the table has a step that nothing reads: " ++ name)
     refs hs = [ j | Of j <- hs ]
     plainRules = [ ("plus", Plus), ("minus", Minus), ("times", Times), ("divide", Divide), ("larger", Larger)
-                 , ("size", Size), ("sign", Sign), ("wave", Wave), ("root", Root) ]
+                 , ("size", Size), ("sign", Sign), ("wave", Wave), ("root", Root), ("angle", Angle), ("nearest", Nearest) ]
 
 -- Listing ----------------------------------------------------------------------------------
 

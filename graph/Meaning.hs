@@ -21,12 +21,12 @@ data How = TryAll | OnlyNear
 
 data Value
   = Pixels Int Int (Map Int Rgba)
-  | Stamps Overlap (Maybe Near) (Map Int (Double, Double, Double, (Double, Double) -> Rgba))
+  | Stamps Overlap (Maybe Near) Bound (Map Int (Double, Double, Double, Double, (Double, Double) -> Rgba))
   | Spots [(Double, Double)]
   | Lit [Rgba]
 
--- | Circles that sit on the cells of a grid this size, none wider than this.
-data Near = Near Int Int Double
+-- | Stamps that sit on the cells of a grid this size, none going further than this across and up.
+data Near = Near Int Int Double Double
 
 -- | Every node's value on each tick, for lights at these places. Cells are worked out when something looks at them.
 run :: How -> Knobs -> Nodes -> [(Double, Double)] -> [Double] -> [Map Wire Value]
@@ -43,9 +43,10 @@ run how knobs nodes places = drop 1 . scanl tick Map.empty
       Lighten a b | Pixels w h p <- now Map.! a, Pixels w' h' q <- now Map.! b ->
         if (w, h) /= (w', h') then error "these grids aren't the same size: draw one again" else Pixels w h (Map.unionWith (zipWith max) p q)
       Diffuse shades g | Pixels w h px <- now Map.! g -> Pixels w h (passOn shades w h px)
-      Stamp overlap at@(Point x y) r c ->
-        Stamps overlap (near how at (snd (range knobs (Just t) r)) (sizeOf now))
-          (Map.fromList [ (i, (number now t i x, number now t i y, number now t i r, \p -> rgbaAt p now t c i)) | i <- [0 .. count now [x, y, r, c.red, c.green, c.blue, c.cover] - 1] ])
+      Stamp overlap bound at@(Point x y) w h c ->
+        Stamps overlap (near how at (widest w) (widest h) (sizeOf now)) bound
+          (Map.fromList [ (i, (number now t i x, number now t i y, number now t i w, number now t i h, \p -> rgbaAt p now t c i)) | i <- [0 .. count now [x, y, w, h, c.red, c.green, c.blue, c.cover] - 1] ])
+        where widest = snd . range knobs (Just t)
       Draw w h s -> Pixels w h (Map.fromList [ (i, seen (now Map.! s) (middle w h i)) | i <- [0 .. w * h - 1] ])
       Place -> Spots places
       Look (Point x y) s -> Lit [ seen (now Map.! s) (number now t i x, number now t i y) | i <- [0 .. length places - 1] ]
@@ -85,14 +86,14 @@ run how knobs nodes places = drop 1 . scanl tick Map.empty
 
     -- The colour at a point. A shape is worked out right there; a grid is the cell the point is in.
     seen v at@(x, y) = case v of
-      Stamps overlap where' cs -> foldl' (join overlap) blank
-        [ paint inside | i <- maybe (Map.keys cs) (`reaching` at) where', let (cx, cy, r, paint) = cs Map.! i, r > 0
-                       , let inside = ((x - cx) / r, (y - cy) / r), fst inside ^ two + snd inside ^ two < 1 ]
+      Stamps overlap where' bound cs -> foldl' (join overlap) blank
+        [ paint inside | i <- maybe (Map.keys cs) (`reaching` at) where', let (cx, cy, rx, ry, paint) = cs Map.! i, rx > 0, ry > 0
+                       , let inside = ((x - cx) / rx, (y - cy) / ry), within' bound inside ]
       Pixels w h px | abs x < 1, abs y < 1 -> px Map.! (floor ((y + 1) / 2 * fromIntegral h) * w + floor ((x + 1) / 2 * fromIntegral w))
       _ -> blank
     join Brightest under new = zipWith max under new
     join OnTop under new = zipWith (\u n -> n + u * (1 - last new)) under new
-    two = 2 :: Int
+    within' bound (u, v) = case bound of { Round -> u * u + v * v < 1; Square -> abs u < 1 && abs v < 1 }
 
     passOn shades w h px = fst (foldl' cell (px, Map.map (map (const 0)) px) [0 .. w * h - 1])
       where
@@ -124,15 +125,15 @@ range knobs now n = case n of
   Sum rule xs -> within rule (map (range knobs now) xs)
 
 -- | Circles can be found from a light if they sit on a grid's cells and there's a limit to how wide they get.
-near :: How -> Point -> Double -> (Wire -> Maybe (Int, Int)) -> Maybe Near
-near OnlyNear (Point (Each g X) (Each g' Y)) widest sizeOf
-  | g == g', Just (w, h) <- sizeOf g, not (isInfinite widest) = Just (Near w h widest)
-near _ _ _ _ = Nothing
+near :: How -> Point -> Double -> Double -> (Wire -> Maybe (Int, Int)) -> Maybe Near
+near OnlyNear (Point (Each g X) (Each g' Y)) wide high sizeOf
+  | g == g', Just (w, h) <- sizeOf g, not (isInfinite wide || isInfinite high) = Just (Near w h wide high)
+near _ _ _ _ _ = Nothing
 
 -- | The cells whose circles could reach a point, in the order they're drawn.
 reaching :: Near -> (Double, Double) -> [Int]
-reaching (Near w h r) (x, y) = [ j * w + i | j <- along y h, i <- along x w ]
-  where along a n = [ max 0 (ceiling (cell (a - r) n)) .. min (n - 1) (floor (cell (a + r) n)) ] :: [Int]
+reaching (Near w h rx ry) (x, y) = [ j * w + i | j <- along y h ry, i <- along x w rx ]
+  where along a n r = [ max 0 (ceiling (cell (a - r) n)) .. min (n - 1) (floor (cell (a + r) n)) ] :: [Int]
         cell a n = (a + 1) / 2 * fromIntegral n - 0.5
 
 -- | What it took to colour the lights once.
@@ -143,10 +144,10 @@ data Work = Work
 
 work :: [(Double, Double)] -> Value -> Work
 work points v = case v of
-  Stamps _ where' cs -> let tried = [ maybe (Map.keys cs) (`reaching` at) where' | at <- points ]
+  Stamps _ where' _ cs -> let tried = [ maybe (Map.keys cs) (`reaching` at) where' | at <- points ]
                          in Work (sum (map length tried)) (Set.size (Set.fromList (concat tried))) (Map.size cs)
   _ -> Work 0 0 0
 
 -- | The widest each stamp node can ever get, wherever its knobs go: known before the patch runs.
 worst :: Nodes -> [(Wire, Double)]
-worst nodes = [ (w, snd (range Map.empty Nothing r)) | (w, Node _ (Stamp _ _ r _)) <- Map.toList nodes ]
+worst nodes = [ (w, snd (range Map.empty Nothing r)) | (w, Node _ (Stamp _ _ _ r _ _)) <- Map.toList nodes ]
