@@ -27,6 +27,7 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
 | `Count.hs` | Checks that looking only at nearby circles changes nothing, and counts the work. `make check` runs it |
 | `dots.nim` | One layer of dots, several ways, counted on an emulated ESP32: `animation/bench/run.sh graph/dots.nim`, after `animation/bench/get-tools.sh` |
 | `spirals.nim` | Spirals as straight pieces or as arcs, counted on an emulated ESP32: `animation/bench/run.sh graph/spirals.nim`, after `make build/lights.txt` |
+| `join-points.py` | How much work it is to find a curve between two points, given its heading at each |
 | `lanes.c` | Whether four lights at a time is quicker than one. The command is at the top of the file |
 
 ## The idea
