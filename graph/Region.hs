@@ -10,9 +10,9 @@ import Graph
 -- | A curve. Any number in one can come from a grid's cells, which makes one for each cell.
 data Path
   = Line { from, to :: Point }
-  | Bezier { from, bend, to :: Point }                 -- ^ leaves towards `bend`, and doesn't go through it
+  | Bezier [Point]                                     -- ^ from the first to the last, pulled towards the others on the way
   | Round { middle :: Point, radius :: Number }        -- ^ from the right, going up
-  | Trim { start, end :: Number, path :: Path }        -- ^ part of a path, by its length: 0 is where it starts, 1 its end
+  | Trim { start, end :: Number, path :: Path }        -- ^ part of a path: 0 is where it starts, 1 its end
 
 data Region
   = Stroke { width :: Number, path :: Path }           -- ^ a path with a width, and round ends
@@ -43,10 +43,11 @@ ready hold region = case region of
                   beyond = 0.5 - 0.5 * signum (q.x * facing.x + q.y * facing.y - open * away q)
               in foldr smaller (abs (away q - r) + 10 * beyond) [ away (q `minus` c) | c <- ends ]
         pure (off, m, r)
-      (Bezier a b c, _) -> do
-        corners <- mapM (held . bezier a b c . Const) [ fromIntegral i / fromIntegral pieces | i <- [0 .. pieces] ]
-        let m = halfway a c
-        pure (fromLines (zip corners (drop 1 corners)), m, larger (away (c `minus` a) / 2) (away (b `minus` m)))
+      (Bezier points, _) -> do
+        curve <- bezier hold points part
+        corners <- mapM (curve . Const) [ fromIntegral i / fromIntegral pieces | i <- [0 .. pieces] ]
+        let m = halfway (head points) (last points)
+        pure (fromLines (zip corners (drop 1 corners)), m, foldr1 larger [ away (q `minus` m) | q <- points ])
       (Line a b, _) -> pure (fromLines [(a, b)], halfway a b, away (b `minus` a) / 2)
       (Trim {}, _) -> error "untrimmed takes trims away"
     pure Ready { inside = \p -> half - off p, about = about, far = far + half }
@@ -65,7 +66,6 @@ ready hold region = case region of
   where
     both a b f = f <$> ready hold a <*> ready hold b
     point a b = Point <$> hold a <*> hold b
-    held p = point p.x p.y
 
 -- | How far a place is from the nearest of some lines.
 fromLines :: [(Point, Point)] -> Point -> Number
@@ -85,57 +85,52 @@ pieces = 16
 piece :: Monad m => (Number -> m Number) -> Region -> Number -> m (Maybe Region)
 piece hold region x = case region of
   Stroke w path -> untrimmed hold path >>= \whole -> case whole of
-    (Bezier a b c, part) -> do
-      let end side = let q = bezier a b c (0.5 + 0.5 * x + side * Const (0.5 / fromIntegral pieces)) in Point <$> hold q.x <*> hold q.y
+    (Bezier points, part) -> do
+      curve <- bezier hold points part
+      let end side = curve (0.5 + 0.5 * x + side * Const (0.5 / fromIntegral pieces))
       line <- Line <$> end (-1) <*> end 1
       pure (Just (Stroke w (maybe line (\(s, e) -> Trim 0 (signum (e - s)) line) part)))
     _ -> pure Nothing
   _ -> pure Nothing
 
--- | A path with no trim. A part of a line or a bezier is a shorter one. What's left of any path comes too, from 0 to 1, but
--- a part of a circle can go past its start.
+-- | The path that's trimmed, and the part of it that's left. A line comes back shorter. A part of a circle can go past its
+-- start.
 untrimmed :: Monad m => (Number -> m Number) -> Path -> m (Path, Maybe (Number, Number))
 untrimmed hold path = case path of
-  Line {} -> pure (path, Nothing)
-  Bezier {} -> pure (path, Nothing)
-  Round {} -> pure (path, Nothing)
-  Trim s e inner -> untrimmed hold inner >>= \(whole, before) -> case (whole, before) of
-    (Round {}, Nothing) -> do
-      low <- hold (smaller s e)
-      high <- hold (low + smaller 1 (abs (e - s)))
-      pure (whole, Just (low, high))
-    (Round {}, Just (u, v)) -> do
-      (low, high) <- ordered
-      left <- (,) <$> hold (u + low * (v - u)) <*> hold (u + high * (v - u))
-      pure (whole, Just left)
-    (Line a b, _) -> do
-      (low, high) <- ordered
-      shorter <- Line <$> held (between a b low) <*> held (between a b high)
-      pure (shorter, Just (still before low high))
-    (Bezier a b c, _) -> do
-      (low, high) <- ordered
-      (u, v) <- timesAt hold (a, b, c) (low, high)
-      let bent = between (between a b u) (between b c u) v
-      shorter <- Bezier <$> held (bezier a b c u) <*> held bent <*> held (bezier a b c v)
-      pure (shorter, Just (still before low high))
-    (Trim {}, _) -> error "untrimmed takes trims away"
-    where
-      ordered = (,) <$> hold (clamp 0 1 (smaller s e)) <*> hold (clamp 0 1 (larger s e))
-      held p = Point <$> hold p.x <*> hold p.y
-      -- A trim of nothing is still nothing.
-      still before low high = maybe (low, high) (\(u, v) -> (0, (high - low) * (v - u))) before
+  Trim s e inner -> untrimmed hold inner >>= \(whole, before) -> do
+    low <- hold (limited whole before (smaller s e))
+    high <- hold (case (whole, before) of
+      (Round {}, Nothing) -> low + smaller 1 (abs (e - s))
+      _ -> clamp 0 1 (larger s e))
+    left <- case before of
+      Nothing -> pure (low, high)
+      Just (u, v) -> (,) <$> hold (u + low * (v - u)) <*> hold (u + high * (v - u))
+    case whole of
+      Line a b -> do
+        shorter <- Line <$> held (between a b low) <*> held (between a b high)
+        pure (shorter, Just left)
+      _ -> pure (whole, Just left)
+  Bezier [] -> errorWithoutStackTrace "Bezier needs some points, and its list is empty"
+  _ -> pure (path, Nothing)
+  where
+    limited whole before = case (whole, before) of { (Round {}, Nothing) -> id; _ -> clamp 0 1 }
+    held p = Point <$> hold p.x <*> hold p.y
 
--- | How far through a bezier's sums you are, for two places along its length. It measures the curve as 8 lines.
-timesAt :: Monad m => (Number -> m Number) -> (Point, Point, Point) -> (Number, Number) -> m (Number, Number)
-timesAt hold (a, b, c) (s, e) = do
-  lengths <- mapM hold [ away (bezier a b c (Const (i / 8 + 1 / 8)) `minus` bezier a b c (Const (i / 8))) | i <- [0 .. 7] ]
-  starts <- sequence (scanl (\before long -> before >>= \x -> hold (x + long)) (pure 0) lengths)
-  let at k = hold (foldr1 (+) [ clamp 0 1 ((k * last starts - before) / long) | (before, long) <- zip starts lengths ] / 8)
-  (,) <$> at s <*> at e
-
-bezier :: Point -> Point -> Point -> Number -> Point
-bezier a b c t = Point (on a.x b.x c.x) (on a.y b.y c.y)
-  where on f g h = f + t * (2 * (g - f) + t * (f - 2 * g + h))
+-- | A place on a bezier, or on the part of it that's left, from 0 to 1. The steps are even in its own sums, not in length.
+bezier :: Monad m => (Number -> m Number) -> [Point] -> Maybe (Number, Number) -> m (Number -> m Point)
+bezier hold points part = do
+  across <- mapM hold (powers (map (.x) points))
+  up <- mapM hold (powers (map (.y) points))
+  pure $ \x -> do
+    t <- hold (maybe x (\(s, e) -> s + x * (e - s)) part)
+    let on = foldr1 (\c rest -> c + t * rest)
+    Point <$> hold (on across) <*> hold (on up)
+  where
+    -- What to multiply 1, t, t times t, and so on by.
+    powers ps = [ Const (fromIntegral (choose n j)) * difference (take (j + 1) ps) | j <- [0 .. n] ]
+      where n = length ps - 1
+    difference ps = case ps of { [p] -> p; _ -> difference (drop 1 ps) - difference (init ps) }
+    choose n k = product [n - k + 1 .. n] `div` product [1 .. k] :: Int
 
 between :: Point -> Point -> Number -> Point
 between a b t = Point (a.x + t * (b.x - a.x)) (a.y + t * (b.y - a.y))

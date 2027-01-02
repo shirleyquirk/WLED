@@ -12,7 +12,7 @@ guide =
   [ ("mine", mine)
   , ("oneDot", oneDot), ("sway", sway), ("twoDots", twoDots), ("manyDots", manyDots), ("spin", spin)
   , ("ring", ring), ("blurred", blurred), ("comet", comet)
-  , ("hill", hill), ("sweep", sweep), ("runner", runner), ("rings", rings), ("glass", glass), ("curves", curves), ("holes", holes)
+  , ("hill", hill), ("snake", snake), ("sweep", sweep), ("runner", runner), ("rings", rings), ("glass", glass), ("curves", curves), ("holes", holes)
   , ("spots", spots), ("ball", ball), ("flowers", flowers) ]
 
 -- | Yours to change.
@@ -96,6 +96,15 @@ hill = do
   lights <- place
   look lights curve
 
+-- | A curve with two bends, that sways.
+snake :: Patch Lights
+snake = do
+  curve  <- figure { region = Stroke { width = 0.1, path = Bezier [Point (-0.8) 0, Point (-0.2) (1.5 * sway), Point 0.2 (-1.5 * sway), Point 0.8 0] }
+                   , colour = Colour 0.2 1 0.4 1 }
+  lights <- place
+  look lights curve
+  where sway = wave (time / 6)
+
 -- | A quarter of a circle, going round.
 sweep :: Patch Lights
 sweep = do
@@ -116,7 +125,7 @@ runner = do
   where spot = 0.5 + 0.4 * wave (time / 8)
 
 arch :: Path
-arch = Bezier { from = Point (-0.7) (-0.6), bend = Point 0 1.2, to = Point 0.7 (-0.6) }
+arch = Bezier [Point (-0.7) (-0.6), Point 0 1.2, Point 0.7 (-0.6)]
 
 -- | A ring for each cell, with soft edges.
 rings :: Patch Lights
@@ -145,7 +154,7 @@ curves = do
   canvas <- cells { wide = 3, high = 3 }
   let p = canvas.position
       shift x y = Point (p.x + x) (p.y + y)
-  shape  <- figure { region = Stroke { width = 0.08, path = Bezier { from = shift (-0.2) (-0.1), bend = shift 0 0.4, to = shift 0.2 (-0.1) } }
+  shape  <- figure { region = Stroke { width = 0.08, path = Bezier [shift (-0.2) (-0.1), shift 0 0.4, shift 0.2 (-0.1)] }
                    , colour = palette sunset (0.5 + 0.5 * p.y) }
   lights <- place
   look lights shape

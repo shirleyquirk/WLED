@@ -5,7 +5,7 @@ from pathlib import Path
 
 here = Path(__file__).resolve().parent
 graph, out, mhs = here.parent, here / "build", here / "microhs"
-EXAMPLES = ["spots", "ball", "oneDot", "sway", "twoDots", "manyDots", "spin", "ring", "blurred", "comet", "hill", "sweep", "runner", "rings", "glass", "holes", "flowers"]
+EXAMPLES = ["spots", "ball", "oneDot", "sway", "twoDots", "manyDots", "spin", "ring", "blurred", "comet", "hill", "snake", "sweep", "runner", "rings", "glass", "holes", "flowers"]
 
 
 def run(*command, cwd=here, **env):

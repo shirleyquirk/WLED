@@ -49,7 +49,7 @@ path with a trail, like reverb. It can. `Patches.hs` has both.
     make player                  # makes what the test compares with
     node page/test.js
 
-- **The text is compiled in the page,** by MicroHs 0.18.6. Patches come out the same size as with GHC, except that `runner` is 1 byte longer, and `hill` and `glass` 2. The reason
+- **The text is compiled in the page,** by MicroHs 0.18.6. Patches come out the same size as with GHC, except that the ones with a curve are 2 bytes longer. The reason
   isn't known. An edit
   takes about 2 seconds in Chromium on a computer. The language is compiled beforehand; only the patch is compiled there.
 - **The lights come from `player.nim`,** the code for the board, built for WebAssembly. `page/libc` has the few C functions
@@ -75,12 +75,13 @@ takes 2.5 cycles, which is a guess.
 | `blurred` | 1,858 | 1,200 | 57 |
 | `flowers` | 2,206 | 1,478 | 44 |
 | `hill` | 686 | | 39 |
+| `snake` | 705 | | 40 |
 | `sweep` | 967 | | 38 |
-| `runner` | 428 | | 52 |
+| `runner` | 365 | | 44 |
 | `rings` | 594 | | 33 |
-| `holes` | 1,022 | | 36 |
+| `holes` | 1,020 | | 36 |
 | `glass` | 2,630 | | 66 |
-| `curves` | 16,265 | | 104 |
+| `curves` | 16,407 | | 104 |
 
 `curves` has a bezier for each of 9 cells, and is four times too slow. A curve for each cell needs a stroke of its own on the
 board. One curve on its own is a row of 16 stamps, each a short line.

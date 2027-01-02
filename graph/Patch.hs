@@ -213,7 +213,7 @@ make p = case p of
         m <- Point <$> hold r.about.x <*> hold r.about.y
         size <- hold (r.far + soft / 2)
         let p = Point (m.x + size * inside.x) (m.y + size * inside.y)
-        Shape <$> node "figure" (Op.Stamp overlap m size (paint p `fading` clamp 0 1 (0.5 + r.inside p / larger 0.0001 soft)))
+        Shape <$> node "figure" (Op.Stamp overlap m size (paint p `fading` clamp 0 1 (0.5 + r.inside p / larger 0.001 soft)))
   Place -> (\w -> Point (Each w X) (Each w Y)) <$> node "place" Op.Place
   Look from seen -> Lights <$> node "look" (Op.Look from seen)
   Over (Lights a) (Lights b) -> Lights <$> node "over" (Op.Over a b)

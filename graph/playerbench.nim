@@ -6,7 +6,7 @@ import player
 const
   build = currentSourcePath().parentDir / "build"
   Frames = 3
-  names = ["oneDot", "sway", "twoDots", "manyDots", "spin", "ring", "blurred", "comet", "hill", "sweep", "runner", "rings", "glass", "curves", "holes", "spots", "ball", "flowers"]
+  names = ["oneDot", "sway", "twoDots", "manyDots", "spin", "ring", "blurred", "comet", "hill", "snake", "sweep", "runner", "rings", "glass", "curves", "holes", "spots", "ball", "flowers"]
   patches = static:
     var a: array[names.len, string]
     for i, n in names: a[i] = staticRead(build / n & ".patch")
